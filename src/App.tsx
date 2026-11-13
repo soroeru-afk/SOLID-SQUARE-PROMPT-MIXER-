@@ -10,6 +10,7 @@ import { SaveMixerModal } from './components/SaveMixerModal';
 import { PromptComparisonImportModal } from './components/PromptComparisonImportModal';
 import { PartComparisonImportModal } from './components/PartComparisonImportModal';
 import { ColorSettingsModal } from './components/ColorSettingsModal';
+import { OverallImportModal, OverallImportSummary } from './components/OverallImportModal';
 import { Toast } from './components/Toast';
 import { initialData } from './data';
 import { AppData, MasterPrompt, VariationPart } from './types';
@@ -630,6 +631,11 @@ export default function App() {
       saveTimerRef.current = null;
     }, 2000);
   }, []);
+  const [pendingOverallImport, setPendingOverallImport] = useState<{
+    parsed: any;
+    filename?: string;
+    summary: OverallImportSummary;
+  } | null>(null);
   const [comparisonImportState, setComparisonImportState] = useState<{
     isOpen: boolean;
     type: 'master' | 'negative' | 'memo';
@@ -672,7 +678,7 @@ export default function App() {
       if (latestFile) {
         const text = await latestFile.text();
         const parsed = JSON.parse(text);
-        applyOverallImport(parsed, latestFile.name, true);
+        prepareOverallImport(parsed, latestFile.name);
       } else {
         setSaveSuccessMessage('No JSON files found in directory');
         setTimeout(() => setSaveSuccessMessage(null), 3000);
@@ -1434,7 +1440,7 @@ export default function App() {
 
 
 
-  const applyOverallImport = useCallback((parsed: any, filename?: string, isAutoLoad: boolean = false) => {
+  const applyOverallImport = useCallback((parsed: any, filename?: string, options?: { includeTabs?: boolean; isAutoLoad?: boolean }) => {
     try {
       const root = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
 
@@ -1538,9 +1544,9 @@ export default function App() {
       }));
 
       // Update mixer storage with timestamp protection & smart merge
-      mergeMixerData(parsed, isAutoLoad);
+      mergeMixerData(parsed, options?.isAutoLoad ?? false);
 
-      if (tabsData && Array.isArray(tabsData) && tabsData.length > 0) {
+      if (options?.includeTabs && tabsData && Array.isArray(tabsData) && tabsData.length > 0) {
         setTabs(tabsData);
         setActiveTabId(tabsData[0].id);
         localStorage.setItem('ui_editor_tabs', JSON.stringify(tabsData));
@@ -1573,6 +1579,65 @@ export default function App() {
       return false;
     }
   }, [lang, setSaveSuccessMessage]);
+
+  const prepareOverallImport = useCallback((parsed: any, filename?: string) => {
+    try {
+      const root = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
+      const rawMasters = root.masters || root.masterPrompts || root.master || root.prompts || root.positivePrompts;
+      const rawNegatives = root.negatives || root.negativePrompts || root.negative || root.neg;
+      const rawMemos = root.memos || root.promptMemos || root.memoList || root.memo || root.notes;
+      const rawParts = root.parts || root.variationParts || root.partList;
+      const rawCustomCats = root.customCategories || root.categories;
+      const rawSectionNames = root.customSectionNames || root.sectionNames;
+
+      const mixerPresets = root.attributeMixerPresets || root.mixerPresets || root.presets;
+      const mixerCombos = root.attributeMixerCombos || root.mixerCombos || root.combos || root.combinations;
+      const mixerCategories = root.attributeMixerCategories || root.mixerCategories;
+      const tabsData = root.uiEditorTabs || root.tabs;
+      const sectionOrder = root.variationSectionOrder || root.sectionOrder;
+
+      const mastersCount = Array.isArray(rawMasters) ? rawMasters.length : 0;
+      const negativesCount = Array.isArray(rawNegatives) ? rawNegatives.length : 0;
+      const memosCount = Array.isArray(rawMemos) ? rawMemos.length : 0;
+      const partsCount = Array.isArray(rawParts) ? rawParts.length : 0;
+      const tabsCount = Array.isArray(tabsData) ? tabsData.length : 0;
+      const hasMixer = Boolean(mixerPresets || mixerCombos || mixerCategories);
+
+      const hasAnyData =
+        mastersCount > 0 ||
+        negativesCount > 0 ||
+        memosCount > 0 ||
+        partsCount > 0 ||
+        (Array.isArray(rawCustomCats) && rawCustomCats.length > 0) ||
+        Boolean(rawSectionNames && typeof rawSectionNames === 'object') ||
+        hasMixer ||
+        tabsCount > 0 ||
+        Boolean(sectionOrder);
+
+      if (!hasAnyData) {
+        showToast(lang === 'en' ? 'No recognized data found in JSON file.' : '有効なデータが見つかりませんでした。');
+        return;
+      }
+
+      setPendingOverallImport({
+        parsed,
+        filename,
+        summary: {
+          filename,
+          exportDate: typeof parsed.exportDate === 'string' ? parsed.exportDate : (typeof root.exportDate === 'string' ? root.exportDate : undefined),
+          mastersCount,
+          negativesCount,
+          memosCount,
+          partsCount,
+          hasMixer,
+          tabsCount,
+        },
+      });
+    } catch (err) {
+      console.error('Failed to prepare overall import', err);
+      showToast(lang === 'en' ? 'Failed to parse overall JSON file.' : 'JSONファイルの解析に失敗しました。');
+    }
+  }, [lang, showToast]);
 
   const handleExportOverall = async () => {
     const now = new Date();
@@ -2043,9 +2108,10 @@ export default function App() {
     reader.onload = (event) => {
       try {
         const parsed = JSON.parse(event.target?.result as string);
-        applyOverallImport(parsed);
+        prepareOverallImport(parsed, file.name);
       } catch (err) {
-        alert('Failed to parse JSON file.');
+        console.error('Failed to parse JSON file', err);
+        showToast(lang === 'en' ? 'Failed to parse JSON file.' : 'JSONファイルの解析に失敗しました。');
       }
     };
     reader.readAsText(file);
@@ -3006,6 +3072,19 @@ export default function App() {
           lang={lang}
         />
       )}
+
+      <OverallImportModal
+        isOpen={pendingOverallImport !== null}
+        summary={pendingOverallImport?.summary || null}
+        onConfirm={(includeTabs) => {
+          if (pendingOverallImport) {
+            applyOverallImport(pendingOverallImport.parsed, pendingOverallImport.filename, { includeTabs });
+          }
+          setPendingOverallImport(null);
+        }}
+        onCancel={() => setPendingOverallImport(null)}
+        lang={lang}
+      />
 
       <ColorSettingsModal
         isOpen={isColorSettingsOpen}
