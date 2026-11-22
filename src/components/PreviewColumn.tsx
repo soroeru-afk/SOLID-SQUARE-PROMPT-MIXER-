@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Trash2, ChevronDown, Save, PlusSquare, Undo2, Redo2, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, ArrowDown, ArrowUp, Copy, Plus, X, List, ArrowRightLeft, Search } from 'lucide-react';
+import { Trash2, ChevronDown, Save, PlusSquare, Undo2, Redo2, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, ArrowDown, ArrowUp, Copy, Plus, X, List, ArrowRightLeft, Search, CheckSquare, Square } from 'lucide-react';
 import { Language, t } from '../i18n';
 import { SavePartModal } from './SavePartModal';
 import { SaveMasterModal } from './SaveMasterModal';
@@ -18,6 +18,7 @@ interface PreviewColumnProps {
   onTabAdd?: () => void;
   onTabClose?: (id: string) => void;
   onTabsClear?: () => void;
+  onTabsDeleteBulk?: (ids: string[]) => void;
   onTabReorder?: (fromIndex: number, toIndex: number) => void;
   editorText: string;
   setEditorText: React.Dispatch<React.SetStateAction<string>>;
@@ -77,7 +78,8 @@ export const PreviewColumn: React.FC<PreviewColumnProps> = ({
   onTabChange,
   onTabAdd,
   onTabClose,
-  onTabsClear, 
+  onTabsClear,
+  onTabsDeleteBulk,
   onTabReorder,
   editorText, setEditorText,
   negativeEditorText, setNegativeEditorText,
@@ -276,6 +278,10 @@ export const PreviewColumn: React.FC<PreviewColumnProps> = ({
     const [isSaveMasterModalOpen, setIsSaveMasterModalOpen] = useState(false);
   const [confirmClearTabs, setConfirmClearTabs] = useState(false);
   const [confirmCloseTabId, setConfirmCloseTabId] = useState<string | null>(null);
+  const [isTabSelectDeleteMode, setIsTabSelectDeleteMode] = useState(false);
+  const [selectedDeleteTabIds, setSelectedDeleteTabIds] = useState<Set<string>>(new Set());
+  const [lastSelectedDeleteTabIdx, setLastSelectedDeleteTabIdx] = useState<number | null>(null);
+  const [confirmBulkDeleteTabs, setConfirmBulkDeleteTabs] = useState(false);
   const [isSaveMemoModalOpen, setIsSaveMemoModalOpen] = useState(false);
   const [saveMemoContent, setSaveMemoContent] = useState('');
   const [saveMemoDefaultTitle, setSaveMemoDefaultTitle] = useState('');
@@ -567,7 +573,8 @@ export const PreviewColumn: React.FC<PreviewColumnProps> = ({
           .replace(/,([^\s])/g, ', $1')
           .trim();
         if (cleanedLine.length > 0) {
-          if (!/[。！？：…・、,」』】）]$/.test(cleanedLine)) {
+          const isDividerLine = /^[─━═\-・·~～]{3,}$/.test(cleanedLine);
+          if (!isDividerLine && !/[。！？：…・、,」』】）]$/.test(cleanedLine)) {
             cleanedLine = cleanedLine.replace(/[\s,]*$/, ',');
           }
         }
@@ -1294,6 +1301,51 @@ export const PreviewColumn: React.FC<PreviewColumnProps> = ({
 
   const handleLowercase = () => {
     applyTransformToSelectionOrAll(text => text.toLowerCase());
+  };
+
+  const handleInsertDivider = (dividerStr: string) => {
+    const isNegative = activeEditor === 'negative';
+    const textarea = isNegative ? negativeTextRef.current : positiveTextRef.current;
+    const text = isNegative ? negativeEditorText : editorText;
+
+    const fallbackPos = isNegative
+      ? (negativeCursorPos ?? text.length)
+      : (positiveCursorPos ?? text.length);
+
+    const start = textarea ? textarea.selectionStart : fallbackPos;
+    const end = textarea ? textarea.selectionEnd : start;
+    const savedScrollTop = textarea ? textarea.scrollTop : 0;
+    const savedScrollLeft = textarea ? textarea.scrollLeft : 0;
+
+    const before = text.slice(0, start);
+    const after = text.slice(end);
+    const newText = before + dividerStr + after;
+    const newCursor = before.length + dividerStr.length;
+
+    setActiveEditor(isNegative ? 'negative' : 'positive');
+    if (isNegative) {
+      setNegativeCursorPos(newCursor);
+      if (setNegativeSelectionEnd) setNegativeSelectionEnd(newCursor);
+      setNegativeEditorText(newText);
+    } else {
+      setPositiveCursorPos(newCursor);
+      if (setPositiveSelectionEnd) setPositiveSelectionEnd(newCursor);
+      setEditorText(newText);
+    }
+
+    setTimeout(() => {
+      if (textarea) {
+        textarea.focus({ preventScroll: true });
+        textarea.setSelectionRange(newCursor, newCursor);
+        textarea.scrollTop = savedScrollTop;
+        textarea.scrollLeft = savedScrollLeft;
+        const highlightEl = isNegative ? negativeHighlightRef.current : positiveHighlightRef.current;
+        if (highlightEl) {
+          highlightEl.scrollTop = savedScrollTop;
+          highlightEl.scrollLeft = savedScrollLeft;
+        }
+      }
+    }, 0);
   };
 
   const [editorFontSize, setEditorFontSize] = useState(() => {
@@ -2130,6 +2182,33 @@ const handleResizeStart = (e: React.MouseEvent) => {
         </button>
         <div className="w-px h-6 bg-border-main mx-1"></div>
         <div className="flex items-center space-x-1">
+          <button
+            type="button"
+            onClick={() => handleInsertDivider('────────────────────')}
+            className="px-2.5 h-8 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+            title={lang === 'en' ? 'Insert solid divider line' : '実線の区切り線を挿入'}
+          >
+            {lang === 'en' ? '─ SOLID' : '─ 実線'}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleInsertDivider('------------------------------------')}
+            className="px-2.5 h-8 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+            title={lang === 'en' ? 'Insert dashed divider line' : '破線の区切り線を挿入'}
+          >
+            {lang === 'en' ? '--- DASH' : '--- 破線'}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleInsertDivider('════════════════════')}
+            className="px-2.5 h-8 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+            title={lang === 'en' ? 'Insert double divider line' : '二重線の区切り線を挿入'}
+          >
+            {lang === 'en' ? '═ DOUBLE' : '═ 二重'}
+          </button>
+        </div>
+        <div className="w-px h-6 bg-border-main mx-1"></div>
+        <div className="flex items-center space-x-1">
           <button 
             onClick={() => setEditorFontSize(s => Math.max(8, s - 1))}
             className="px-2 h-8 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main"
@@ -2239,18 +2318,46 @@ const handleResizeStart = (e: React.MouseEvent) => {
               {tabs.map((tab, index) => {
                 const isDragging = draggedTabIndex === index;
                 const isDragOver = dragOverTabIndex === index && draggedTabIndex !== index;
+                const isMarkedForDelete = isTabSelectDeleteMode && selectedDeleteTabIds.has(tab.id);
+                const isPaper = theme === 'peper' || (theme as string) === 'paper';
+
+                let tabStateClass = '';
+                if (isTabSelectDeleteMode) {
+                  if (isMarkedForDelete) {
+                    const activeUnderline = activeTabId === tab.id ? ' underline decoration-2 underline-offset-4' : '';
+                    tabStateClass = isPaper
+                      ? `bg-white border-2 border-[#201D1A] ring-1 ring-inset ring-[#201D1A]/40 text-[#201D1A] font-bold${activeUnderline}`
+                      : `bg-bg-surface border-2 border-text-main ring-1 ring-inset ring-text-main/50 text-text-main font-bold${activeUnderline}`;
+                  } else if (activeTabId === tab.id) {
+                    tabStateClass = isPaper
+                      ? 'bg-white border border-[#201D1A] text-[#201D1A] font-bold underline decoration-2 underline-offset-4'
+                      : 'bg-bg-surface border border-border-hover text-text-main font-bold underline decoration-2 underline-offset-4';
+                  } else {
+                    tabStateClass = isPaper
+                      ? 'bg-white border border-border-main text-[#201D1A]/80 hover:border-border-hover hover:text-[#201D1A]'
+                      : 'bg-bg-base border border-border-main text-text-dim hover:bg-bg-input hover:text-text-main hover:border-border-hover';
+                  }
+                } else {
+                  tabStateClass = isDragOver
+                    ? 'border border-border-hover bg-bg-surface'
+                    : activeTabId === tab.id
+                      ? (isPaper ? 'bg-white border-2 border-[#D95430] text-[#201D1A] font-bold shadow-xs' : 'bg-bg-surface border border-border-hover text-text-main font-bold ring-1 ring-inset ring-border-hover')
+                      : (isPaper ? 'bg-white border border-border-main text-[#201D1A] font-semibold hover:border-border-hover' : 'bg-bg-base border-border-main text-text-dim hover:bg-bg-input hover:text-text-main hover:border-border-hover');
+                }
 
                 return (
                   <div 
                     key={tab.id}
                     data-tab-element="true"
-                    draggable
+                    draggable={!isTabSelectDeleteMode}
                     onDragStart={(e) => {
+                      if (isTabSelectDeleteMode) return;
                       setDraggedTabIndex(index);
                       e.dataTransfer.effectAllowed = 'move';
                       e.dataTransfer.setData('text/plain', String(index));
                     }}
                     onDragOver={(e) => {
+                      if (isTabSelectDeleteMode) return;
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
                       if (dragOverTabIndex !== index) {
@@ -2258,13 +2365,16 @@ const handleResizeStart = (e: React.MouseEvent) => {
                       }
                     }}
                     onDragEnter={(e) => {
+                      if (isTabSelectDeleteMode) return;
                       e.preventDefault();
                       setDragOverTabIndex(index);
                     }}
                     onDragLeave={(e) => {
+                      if (isTabSelectDeleteMode) return;
                       e.preventDefault();
                     }}
                     onDrop={(e) => {
+                      if (isTabSelectDeleteMode) return;
                       e.preventDefault();
                       if (draggedTabIndex !== null && draggedTabIndex !== index) {
                         if (onTabReorder) {
@@ -2278,23 +2388,60 @@ const handleResizeStart = (e: React.MouseEvent) => {
                       setDraggedTabIndex(null);
                       setDragOverTabIndex(null);
                     }}
-                    className={`group flex items-center h-7 gap-1.5 px-3 text-[10px] font-mono border cursor-grab active:cursor-grabbing select-none whitespace-nowrap box-border ${
+                    className={`group flex items-center h-7 gap-1.5 px-3 text-[10px] font-mono ${isTabSelectDeleteMode ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'} select-none whitespace-nowrap box-border ${
                       isDragging ? 'opacity-40' : ''
-                    } ${
-                      isDragOver 
-                        ? 'border-border-hover bg-bg-surface' 
-                        : activeTabId === tab.id 
-                          ? ((theme === 'peper' || (theme as string) === 'paper') ? 'bg-white border-2 border-[#D95430] text-[#201D1A] font-bold shadow-xs' : 'bg-bg-surface border-border-hover text-text-main font-bold ring-1 ring-inset ring-border-hover')
-                          : ((theme === 'peper' || (theme as string) === 'paper') ? 'bg-white border border-border-main text-[#201D1A] font-semibold hover:border-border-hover' : 'bg-bg-base border-border-main text-text-dim hover:bg-bg-input hover:text-text-main hover:border-border-hover')
-                    }`}
+                    } ${tabStateClass}`}
                     onClick={() => {
+                      if (isTabSelectDeleteMode) {
+                        if (onTabChange) {
+                          onTabChange(tab.id);
+                        }
+                        return;
+                      }
                       if (draggedTabIndex === null && onTabChange) {
                         onTabChange(tab.id);
                       }
                     }}
                   >
+                    {isTabSelectDeleteMode && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (e.shiftKey && lastSelectedDeleteTabIdx !== null) {
+                            const start = Math.min(lastSelectedDeleteTabIdx, index);
+                            const end = Math.max(lastSelectedDeleteTabIdx, index);
+                            const shouldSelect = !selectedDeleteTabIds.has(tab.id);
+                            setSelectedDeleteTabIds(prev => {
+                              const next = new Set(prev);
+                              for (let i = start; i <= end; i++) {
+                                if (tabs[i]) {
+                                  if (shouldSelect) next.add(tabs[i].id);
+                                  else next.delete(tabs[i].id);
+                                }
+                              }
+                              return next;
+                            });
+                          } else {
+                            setSelectedDeleteTabIds(prev => {
+                              const next = new Set(prev);
+                              if (next.has(tab.id)) next.delete(tab.id);
+                              else next.add(tab.id);
+                              return next;
+                            });
+                          }
+                          setLastSelectedDeleteTabIdx(index);
+                        }}
+                        className="flex items-center justify-center p-0.5 -ml-1 shrink-0 cursor-pointer hover:opacity-80"
+                        title={lang === 'en' ? 'Check to mark for deletion (Shift+Click for range)' : 'チェックを入れて削除対象に選択（Shift+クリックで範囲選択）'}
+                      >
+                        {isMarkedForDelete
+                          ? <CheckSquare className={`w-3.5 h-3.5 shrink-0 ${isPaper ? 'text-[#201D1A]' : 'text-text-main'}`} />
+                          : <Square className="w-3.5 h-3.5 opacity-55 shrink-0" />}
+                      </button>
+                    )}
                     <span className="truncate max-w-[120px]" title={tab.name}>{tab.name}</span>
-                    {tabs.length > 1 ? (
+                    {!isTabSelectDeleteMode && tabs.length > 1 ? (
                       <button 
                         draggable={false}
                         onClick={(e) => { 
@@ -2309,11 +2456,11 @@ const handleResizeStart = (e: React.MouseEvent) => {
                       >
                         <X className="w-3 h-3" />
                       </button>
-                    ) : (
+                    ) : !isTabSelectDeleteMode ? (
                       <div className="ml-1 w-3.5 h-3.5 flex items-center justify-center opacity-0 pointer-events-none shrink-0">
                         <X className="w-3 h-3" />
                       </div>
-                    )}
+                    ) : null}
                   </div>
                 );
               })}
@@ -2353,25 +2500,74 @@ const handleResizeStart = (e: React.MouseEvent) => {
             <Plus className="w-3.5 h-3.5" />
           </button>
           
-          <button 
-            onClick={() => {
-              if (confirmClearTabs) {
-                if (onTabsClear) onTabsClear();
-                setConfirmClearTabs(false);
-              } else {
-                setConfirmClearTabs(true);
-                setTimeout(() => setConfirmClearTabs(false), 3000);
-              }
-            }} 
-            className={`ml-auto px-2.5 h-7 text-[9px] font-mono font-bold border transition-colors uppercase shrink-0 ${
-              confirmClearTabs 
-                ? 'bg-red-500 text-white border-solid border-red-500 hover:bg-red-600' 
-                : 'text-red-500 hover:text-white bg-transparent hover:bg-red-500/80 border-dashed border-red-500/50 hover:border-red-500/80'
-            }`}
-            title="Clear all tabs"
-          >
-            {confirmClearTabs ? t('confirm_clear', lang) || 'SURE?' : 'ALL CLEAR'}
-          </button>
+          <div className="flex items-center gap-1 ml-auto shrink-0">
+            {onTabsDeleteBulk && !isTabSelectDeleteMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDeleteTabIds(new Set());
+                  setLastSelectedDeleteTabIdx(null);
+                  setIsTabSelectDeleteMode(true);
+                }}
+                disabled={tabs.length <= 1}
+                className="px-2.5 h-7 text-[9px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors uppercase shrink-0 flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                title={lang === 'en' ? 'Select tabs on the bar to delete at once' : '削除したいタブを選んでまとめて消去'}
+              >
+                <CheckSquare className="w-3 h-3" />
+                {lang === 'en' ? 'SELECT DEL' : '選択削除'}
+              </button>
+            )}
+            {onTabsDeleteBulk && isTabSelectDeleteMode ? (
+              <>
+                <button
+                  type="button"
+                  disabled={selectedDeleteTabIds.size === 0}
+                  onClick={() => {
+                    setConfirmBulkDeleteTabs(true);
+                  }}
+                  className="px-2.5 h-7 text-[9px] font-mono font-bold border border-red-600 bg-red-600 hover:bg-red-700 disabled:bg-bg-input disabled:border-border-main disabled:text-text-dim text-white transition-colors uppercase shrink-0 flex items-center gap-1 disabled:cursor-not-allowed cursor-pointer"
+                  title={lang === 'en' ? 'Delete selected tabs' : '選択したタブを一括削除'}
+                >
+                  <Trash2 className="w-3 h-3" />
+                  {lang === 'en'
+                    ? `DELETE (${selectedDeleteTabIds.size})`
+                    : `削除実行 (${selectedDeleteTabIds.size})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmBulkDeleteTabs(false);
+                    setIsTabSelectDeleteMode(false);
+                    setSelectedDeleteTabIds(new Set());
+                    setLastSelectedDeleteTabIdx(null);
+                  }}
+                  className="px-2.5 h-7 text-[9px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors uppercase shrink-0 cursor-pointer"
+                >
+                  {t('cancel', lang)}
+                </button>
+              </>
+            ) : (
+              <button 
+                onClick={() => {
+                  if (confirmClearTabs) {
+                    if (onTabsClear) onTabsClear();
+                    setConfirmClearTabs(false);
+                  } else {
+                    setConfirmClearTabs(true);
+                    setTimeout(() => setConfirmClearTabs(false), 3000);
+                  }
+                }} 
+                className={`px-2.5 h-7 text-[9px] font-mono font-bold border transition-colors uppercase shrink-0 ${
+                  confirmClearTabs 
+                    ? 'bg-red-500 text-white border-solid border-red-500 hover:bg-red-600' 
+                    : 'text-red-500 hover:text-white bg-transparent hover:bg-red-500/80 border-dashed border-red-500/50 hover:border-red-500/80'
+                }`}
+                title="Clear all tabs"
+              >
+                {confirmClearTabs ? t('confirm_clear', lang) || 'SURE?' : 'ALL CLEAR'}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -2692,6 +2888,25 @@ const handleResizeStart = (e: React.MouseEvent) => {
           setConfirmCloseTabId(null);
         }}
         onCancel={() => setConfirmCloseTabId(null)}
+        lang={lang}
+      />
+      <ConfirmModal
+        isOpen={confirmBulkDeleteTabs}
+        message={
+          lang === 'en'
+            ? `Are you sure you want to delete the ${selectedDeleteTabIds.size} selected tab(s)?`
+            : `選択した ${selectedDeleteTabIds.size} 件のタブを本当に消しますか？`
+        }
+        onConfirm={() => {
+          if (onTabsDeleteBulk && selectedDeleteTabIds.size > 0) {
+            onTabsDeleteBulk(Array.from(selectedDeleteTabIds));
+          }
+          setConfirmBulkDeleteTabs(false);
+          setIsTabSelectDeleteMode(false);
+          setSelectedDeleteTabIds(new Set());
+          setLastSelectedDeleteTabIdx(null);
+        }}
+        onCancel={() => setConfirmBulkDeleteTabs(false)}
         lang={lang}
       />
     </>

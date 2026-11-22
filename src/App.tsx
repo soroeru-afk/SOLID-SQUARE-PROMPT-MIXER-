@@ -548,6 +548,35 @@ export default function App() {
     updateUndoState();
   }, [updateUndoState]);
 
+  const handleTabsDeleteBulk = useCallback((idsToDelete: string[]) => {
+    if (!idsToDelete || idsToDelete.length === 0) return;
+    const deleteSet = new Set(idsToDelete);
+    setTabs(prev => {
+      const remaining = prev.filter(t => !deleteSet.has(t.id));
+      idsToDelete.forEach(id => {
+        delete historyRef.current[id];
+        delete indexRef.current[id];
+      });
+      if (remaining.length === 0) {
+        setActivePartId(null);
+        const newId = `tab-${Date.now()}`;
+        setActiveTabId(newId);
+        return [{ id: newId, name: 'TAB 01', pos: '', neg: '' }];
+      }
+      if (deleteSet.has(activeTabId)) {
+        const firstDeletedIndex = prev.findIndex(t => deleteSet.has(t.id));
+        const nextIndex = Math.min(Math.max(0, firstDeletedIndex), remaining.length - 1);
+        setActiveTabId(remaining[nextIndex].id);
+      }
+      let normalCount = 0;
+      return remaining.map((t) => {
+        if (t.isMemo) return t;
+        normalCount++;
+        return { ...t, name: `TAB ${String(normalCount).padStart(2, '0')}` };
+      });
+    });
+  }, [activeTabId]);
+
   const handleTabReorder = useCallback((fromIndex: number, toIndex: number) => {
     if (fromIndex === toIndex) return;
     setTabs(prev => {
@@ -772,7 +801,8 @@ export default function App() {
           .replace(/,([^\s])/g, ', $1')
           .trim();
         if (cleanedLine.length > 0) {
-          if (!/[。！？：…・、,」』】）]$/.test(cleanedLine)) {
+          const isDividerLine = /^[─━═\-・·~～]{3,}$/.test(cleanedLine);
+          if (!isDividerLine && !/[。！？：…・、,」』】）]$/.test(cleanedLine)) {
             cleanedLine = cleanedLine.replace(/[\s,]*$/, ',');
           }
         }
@@ -2849,6 +2879,7 @@ export default function App() {
                 onTabAdd={handleTabAdd}
                 onTabClose={handleTabClose}
                 onTabsClear={handleTabsClear}
+                onTabsDeleteBulk={handleTabsDeleteBulk}
                 onTabReorder={handleTabReorder}
                 editorText={editorText}
                 setEditorText={setEditorText}
