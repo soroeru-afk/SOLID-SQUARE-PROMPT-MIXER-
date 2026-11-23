@@ -22,6 +22,7 @@ import { applyThemeColors, ThemeName, THEME_DEFAULT_COLORS } from './utils/theme
 
 const THEME_CYCLE: ThemeName[] = ['navy', 'dark', 'black', 'pink', 'light', 'mono', 'red', 'peper'];
 import { getOrderedCategories } from './utils/categoryUtils';
+import { detectExternalToolImport, isExternalToolFilename } from './utils/importGuard';
 import { DEFAULT_CATEGORIES, CategoryDef } from './components/AttributeMixer';
 
 const STORAGE_KEY = 'prompt_console_data';
@@ -682,6 +683,7 @@ export default function App() {
       categories?: any;
     };
   } | null>(null);
+  const [importErrorMessage, setImportErrorMessage] = useState<string | null>(null);
   useEffect(() => {
     getFileHandle('export_directory').then(async handle => {
       if (handle && handle.name) {
@@ -693,21 +695,47 @@ export default function App() {
   
   const loadLatestFileFromDir = async (dirHandle: any) => {
     try {
-      let latestFile = null;
-      let latestTime = 0;
+      const jsonFiles: File[] = [];
       for await (const entry of dirHandle.values()) {
         if (entry.kind === 'file' && entry.name.endsWith('.json')) {
           const file = await entry.getFile();
-          if (file.lastModified > latestTime) {
-            latestTime = file.lastModified;
-            latestFile = file;
-          }
+          jsonFiles.push(file);
         }
       }
-      if (latestFile) {
-        const text = await latestFile.text();
-        const parsed = JSON.parse(text);
-        prepareOverallImport(parsed, latestFile.name);
+      jsonFiles.sort((a, b) => b.lastModified - a.lastModified);
+
+      if (jsonFiles.length === 0) {
+        setSaveSuccessMessage('No JSON files found in directory');
+        setTimeout(() => setSaveSuccessMessage(null), 3000);
+        return;
+      }
+
+      let skippedExternalCount = 0;
+      for (const file of jsonFiles) {
+        if (isExternalToolFilename(file.name, lang)) {
+          skippedExternalCount++;
+          continue;
+        }
+        try {
+          const text = await file.text();
+          const parsed = JSON.parse(text);
+          if (detectExternalToolImport(parsed, file.name, lang)) {
+            skippedExternalCount++;
+            continue;
+          }
+          prepareOverallImport(parsed, file.name);
+          return;
+        } catch (err) {
+          // Skip unreadable or invalid JSON file and check next candidate
+        }
+      }
+
+      if (skippedExternalCount > 0) {
+        setImportErrorMessage(
+          lang === 'en'
+            ? 'No Prompt Mixer backup was found in this folder (files from Link Manager or other tools were automatically skipped).'
+            : 'このフォルダ内に有効な Prompt Mixer のバックアップが見つかりませんでした（リンクマネージャー等の別ツール用JSONファイルは自動で除外しました）。'
+        );
       } else {
         setSaveSuccessMessage('No JSON files found in directory');
         setTimeout(() => setSaveSuccessMessage(null), 3000);
@@ -1362,9 +1390,35 @@ export default function App() {
   };
 
   const handleDeleteCategory = (section: number, name: string) => {
+    const getEffSec = (s: number) => ([1, 2, 3, 4].includes(s) ? s : 5);
     setData(prev => {
-      const newParts = prev.parts.filter(p => !(p.section === section && p.category === name));
-      const newCustomCategories = (prev.customCategories || []).filter(c => !(c.section === section && c.name === name));
+      const newParts = prev.parts.filter(p => !(getEffSec(p.section) === section && p.category === name));
+      const newCustomCategories = (prev.customCategories || []).filter(c => !(getEffSec(c.section) === section && c.name === name));
+      return { ...prev, parts: newParts, customCategories: newCustomCategories };
+    });
+  };
+
+  const handleDeleteCategoriesBulk = (categoriesToDelete: { section: number; name: string }[]) => {
+    if (!categoriesToDelete || categoriesToDelete.length === 0) return;
+    const getEffSec = (s: number) => ([1, 2, 3, 4].includes(s) ? s : 5);
+    const deleteKeys = new Set(categoriesToDelete.map(c => `${c.section}:::${c.name}`));
+
+    setData(prev => {
+      const removedPartIds = new Set<string>();
+      const newParts = prev.parts.filter(p => {
+        const key = `${getEffSec(p.section)}:::${p.category}`;
+        if (deleteKeys.has(key)) {
+          removedPartIds.add(p.id);
+          return false;
+        }
+        return true;
+      });
+      if (activePartId && removedPartIds.has(activePartId)) {
+        setActivePartId(null);
+      }
+      const newCustomCategories = (prev.customCategories || []).filter(
+        c => !deleteKeys.has(`${getEffSec(c.section)}:::${c.name}`)
+      );
       return { ...prev, parts: newParts, customCategories: newCustomCategories };
     });
   };
@@ -1381,58 +1435,70 @@ export default function App() {
 
   const handleReorderCategory = (draggedSection: number, draggedCat: string, targetSection: number, targetCat?: string) => {
     if (draggedSection === targetSection && draggedCat === targetCat) return;
+    const getEffSec = (s: number) => ([1, 2, 3, 4].includes(s) ? s : 5);
 
     setData(prev => {
       // Update section for all parts in the dragged category
-      const newParts = prev.parts.map(p => 
-        (p.section === draggedSection && p.category === draggedCat)
+      const newParts = prev.parts.map(p =>
+        (getEffSec(p.section) === draggedSection && p.category === draggedCat)
           ? { ...p, section: targetSection as 1 | 2 | 3 | 4 | 5 }
           : p
       );
 
-      // Handle custom categories
-      let allCustomCats = prev.customCategories ? [...prev.customCategories] : [];
-      
-      // Ensure dragged category exists in custom categories
-      if (!allCustomCats.find(c => c.section === draggedSection && c.name === draggedCat)) {
-        allCustomCats.push({ name: draggedCat, section: draggedSection as 1 | 2 | 3 | 4 | 5 });
-      }
+      // Clone customCategories to avoid mutating previous state, and drop draggedCat from its old slot
+      const allCustomCats = (prev.customCategories || [])
+        .map(c => ({ ...c, section: getEffSec(c.section) as 1 | 2 | 3 | 4 | 5 }))
+        .filter(c => !(c.section === draggedSection && c.name === draggedCat));
 
-      // Update its section
-      const catObj = allCustomCats.find(c => c.section === draggedSection && c.name === draggedCat);
-      if (catObj) {
-        catObj.section = targetSection as 1 | 2 | 3 | 4 | 5;
-      }
-      
-      // Now handle ordering within the target section
-      let targetSectionOrder = allCustomCats.filter(c => c.section === targetSection).map(c => c.name);
-      
-      // Add existing parts cats that might not be in customCategories
-      const existingCats = Array.from(new Set(newParts.filter(p => p.section === targetSection).map(p => p.category)));
-      for (const cat of existingCats) {
-        if (!targetSectionOrder.includes(cat)) targetSectionOrder.push(cat);
-      }
+      // Build ordered list of categories currently in targetSection
+      const targetSectionOrder: string[] = [];
+      const seenTarget = new Set<string>();
 
+      allCustomCats
+        .filter(c => c.section === targetSection)
+        .forEach(c => {
+          if (!seenTarget.has(c.name)) {
+            seenTarget.add(c.name);
+            targetSectionOrder.push(c.name);
+          }
+        });
+
+      // Include any categories present only via parts in targetSection (preserve their current relative order)
+      newParts
+        .filter(p => getEffSec(p.section) === targetSection)
+        .forEach(p => {
+          if (!seenTarget.has(p.category) && p.category !== draggedCat) {
+            seenTarget.add(p.category);
+            targetSectionOrder.push(p.category);
+          }
+        });
+
+      // Determine insertion index BEFORE splicing out draggedCat so downward moves advance properly
       const draggedIdx = targetSectionOrder.indexOf(draggedCat);
+      const origTargetIdx = targetCat ? targetSectionOrder.indexOf(targetCat) : targetSectionOrder.length;
+
       if (draggedIdx !== -1) {
         targetSectionOrder.splice(draggedIdx, 1);
       }
-      
-      let targetIdx = targetSectionOrder.length;
-      if (targetCat) {
-         targetIdx = targetSectionOrder.indexOf(targetCat);
-         if (targetIdx === -1) targetIdx = targetSectionOrder.length;
-      }
-      
-      targetSectionOrder.splice(targetIdx, 0, draggedCat);
-      
+
+      const insertIdx =
+        targetCat && origTargetIdx !== -1
+          ? Math.min(origTargetIdx, targetSectionOrder.length)
+          : targetSectionOrder.length;
+
+      targetSectionOrder.splice(insertIdx, 0, draggedCat);
+
       const otherSections = allCustomCats.filter(c => c.section !== targetSection);
       const newCustomCategories = [
         ...otherSections,
         ...targetSectionOrder.map(name => ({ name, section: targetSection as 1 | 2 | 3 | 4 | 5 }))
       ];
 
-      return { ...prev, parts: newParts, customCategories: newCustomCategories };
+      return {
+        ...prev,
+        parts: newParts,
+        customCategories: newCustomCategories
+      };
     });
   };
 
@@ -1472,6 +1538,16 @@ export default function App() {
 
   const applyOverallImport = useCallback((parsed: any, filename?: string, options?: { includeTabs?: boolean; isAutoLoad?: boolean }) => {
     try {
+      const detectedExternal = detectExternalToolImport(parsed, filename, lang);
+      if (detectedExternal) {
+        setImportErrorMessage(
+          lang === 'en'
+            ? `Blocked import: "${filename || detectedExternal}" appears to be data for ${detectedExternal}, not Prompt Mixer.`
+            : `「${detectedExternal}」のデータが選択されたため、誤インポート防止のため取り込みを中止しました。${filename ? `（ファイル名: ${filename}）` : ''}`
+        );
+        return false;
+      }
+
       const root = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
 
       // Extract raw arrays from possible naming variants
@@ -1479,7 +1555,11 @@ export default function App() {
       const rawNegatives = root.negatives || root.negativePrompts || root.negative || root.neg;
       const rawMemos = root.memos || root.promptMemos || root.memoList || root.memo || root.notes;
       const rawParts = root.parts || root.variationParts || root.partList;
-      const rawCustomCats = root.customCategories || root.categories;
+      const rawCustomCats =
+        root.customCategories ||
+        (Array.isArray(root.categories) && root.categories.every((c: any) => c && typeof c.name === 'string' && c.url === undefined && c.href === undefined && !Array.isArray(c.links) && !Array.isArray(c.bookmarks))
+          ? root.categories
+          : undefined);
       const rawSectionNames = root.customSectionNames || root.sectionNames;
 
       let hasAnyData = false;
@@ -1612,12 +1692,26 @@ export default function App() {
 
   const prepareOverallImport = useCallback((parsed: any, filename?: string) => {
     try {
+      const detectedExternal = detectExternalToolImport(parsed, filename, lang);
+      if (detectedExternal) {
+        setImportErrorMessage(
+          lang === 'en'
+            ? `Blocked import: "${filename || detectedExternal}" appears to be data for ${detectedExternal}, not Prompt Mixer.`
+            : `「${detectedExternal}」のデータが選択されたため、誤インポート防止のため取り込みを中止しました。${filename ? `（ファイル名: ${filename}）` : ''}`
+        );
+        return;
+      }
+
       const root = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
       const rawMasters = root.masters || root.masterPrompts || root.master || root.prompts || root.positivePrompts;
       const rawNegatives = root.negatives || root.negativePrompts || root.negative || root.neg;
       const rawMemos = root.memos || root.promptMemos || root.memoList || root.memo || root.notes;
       const rawParts = root.parts || root.variationParts || root.partList;
-      const rawCustomCats = root.customCategories || root.categories;
+      const rawCustomCats =
+        root.customCategories ||
+        (Array.isArray(root.categories) && root.categories.every((c: any) => c && typeof c.name === 'string' && c.url === undefined && c.href === undefined && !Array.isArray(c.links) && !Array.isArray(c.bookmarks))
+          ? root.categories
+          : undefined);
       const rawSectionNames = root.customSectionNames || root.sectionNames;
 
       const mixerPresets = root.attributeMixerPresets || root.mixerPresets || root.presets;
@@ -2025,7 +2119,17 @@ export default function App() {
         try {
           parsed = JSON.parse(text);
         } catch (e) {
-          alert(lang === 'en' ? 'Failed to parse JSON file.' : 'JSONファイルの解析に失敗しました。');
+          setImportErrorMessage(lang === 'en' ? 'Failed to parse JSON file.' : 'JSONファイルの解析に失敗しました。');
+          return;
+        }
+
+        const detectedExternal = detectExternalToolImport(parsed, file.name, lang);
+        if (detectedExternal) {
+          setImportErrorMessage(
+            lang === 'en'
+              ? `Blocked import: "${file.name}" appears to be data for ${detectedExternal}, not Prompt Mixer.`
+              : `「${detectedExternal}」のデータが選択されたため、誤インポート防止のため取り込みを中止しました。（ファイル名: ${file.name}）`
+          );
           return;
         }
 
@@ -2153,15 +2257,29 @@ export default function App() {
     reader.onload = (event) => {
       try {
         const parsed = JSON.parse(event.target?.result as string);
+        const detectedExternal = detectExternalToolImport(parsed, file.name, lang);
+        if (detectedExternal) {
+          setImportErrorMessage(
+            lang === 'en'
+              ? `Blocked import: "${file.name}" appears to be data for ${detectedExternal}, not Prompt Mixer.`
+              : `「${detectedExternal}」のデータが選択されたため、誤インポート防止のため取り込みを中止しました。（ファイル名: ${file.name}）`
+          );
+          return;
+        }
+
         const root = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
         const rawParts = root.parts || root.variationParts || root.partList;
-        const rawCustomCats = root.customCategories || root.categories;
+        const rawCustomCats =
+          root.customCategories ||
+          (Array.isArray(root.categories) && root.categories.every((c: any) => c && typeof c.name === 'string' && c.url === undefined && c.href === undefined && !Array.isArray(c.links) && !Array.isArray(c.bookmarks))
+            ? root.categories
+            : undefined);
         const mixerPresets = root.attributeMixerPresets || root.mixerPresets || root.presets;
         const mixerCombos = root.attributeMixerCombos || root.mixerCombos || root.combos || root.combinations;
         const mixerCategories = root.attributeMixerCategories || root.mixerCategories;
 
         if (!Array.isArray(rawParts) || rawParts.length === 0) {
-          alert(lang === 'en' ? 'No variation parts found in this JSON file.' : '選択されたファイル内にパーツデータが見つかりませんでした。');
+          setImportErrorMessage(lang === 'en' ? 'No variation parts found in this JSON file.' : '選択されたファイル内に読み込めるパーツデータが見つかりませんでした。');
           return;
         }
 
@@ -2688,6 +2806,7 @@ export default function App() {
                     onAddCategory={handleAddCategory}
                     onRenameCategory={handleRenameCategory}
                     onDeleteCategory={handleDeleteCategory}
+                    onDeleteCategoriesBulk={handleDeleteCategoriesBulk}
                     onReorderCategory={handleReorderCategory}
                     selectedIds={selectedPartIds}
                     onTogglePart={handleTogglePart}
@@ -3073,6 +3192,28 @@ export default function App() {
                 className="px-4 py-2 bg-text-main text-bg-base text-xs hover:opacity-80 transition-opacity"
               >
                 閉じる
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {importErrorMessage && (
+        <div className="fixed inset-0 bg-black/60 z-[9999] flex items-center justify-center p-4 backdrop-blur-sm">
+          <div className="bg-bg-panel border border-border-main p-6 max-w-md w-full shadow-2xl font-mono">
+            <h3 className="text-sm font-bold text-text-main mb-3 uppercase">
+              {lang === 'en' ? 'Import Blocked' : 'インポートを中止しました'}
+            </h3>
+            <p className="text-xs text-text-main leading-relaxed mb-6 whitespace-pre-wrap">
+              {importErrorMessage}
+            </p>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setImportErrorMessage(null)}
+                className="px-4 py-2 bg-text-main text-bg-base text-xs font-bold hover:opacity-80 transition-opacity cursor-pointer"
+              >
+                {lang === 'en' ? 'Close' : '閉じる'}
               </button>
             </div>
           </div>

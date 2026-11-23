@@ -3,7 +3,7 @@ import { VariationPart } from '../types';
 import { Accordion } from './Accordion';
 import { ConfirmModal } from './ConfirmModal';
 import { AddModal } from './AddModal';
-import { User, Pencil, Trash2, Check, X, Plus, ChevronUp, ChevronDown, ChevronRight, ChevronsUp, ChevronsDown, ArrowLeftToLine, ArrowRightToLine, Copy, Pin, Upload, Download } from 'lucide-react';
+import { User, Pencil, Trash2, Check, X, Plus, ChevronUp, ChevronDown, ChevronRight, ChevronsUp, ChevronsDown, ArrowLeftToLine, ArrowRightToLine, Copy, Pin, Upload, Download, CheckSquare, Square } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Language, t } from '../i18n';
 import { AttributeMixer } from './AttributeMixer';
@@ -30,6 +30,7 @@ interface VariationColumnProps {
   onAddCategory?: (section: number, name: string) => void;
   onRenameCategory?: (section: number, oldName: string, newName: string) => void;
   onDeleteCategory?: (section: number, name: string) => void;
+  onDeleteCategoriesBulk?: (items: { section: number; name: string }[]) => void;
   onReorderCategory?: (draggedSection: number, draggedCat: string, targetSection: number, targetCat?: string) => void;
   onReorder?: (draggedId: string, targetId: string) => void;
   onCopyToMaster?: (part: VariationPart) => void;
@@ -49,7 +50,7 @@ interface VariationColumnProps {
 }
 
 export const VariationColumn: React.FC<VariationColumnProps> = ({ 
-  parts, customCategories = [], customSectionNames = {}, onRenameSection, selectedIds, onTogglePart, onTogglePin, onTogglePartNegative, onAdd, onUpdate, onDuplicate, onDelete, onDeleteBulk, onDeleteAll, onAddCategory, onRenameCategory, onDeleteCategory, onReorderCategory, onReorder, onCopyToMaster, onCopyToMixer, onCopyBulkToMaster, onCopyBulkToMixer, onMixAttributes, onInsertText, onCopyToParts, lang, theme, activeTab = 'parts', setActiveTab, onExport, onImportFileSelect, children
+  parts, customCategories = [], customSectionNames = {}, onRenameSection, selectedIds, onTogglePart, onTogglePin, onTogglePartNegative, onAdd, onUpdate, onDuplicate, onDelete, onDeleteBulk, onDeleteAll, onAddCategory, onRenameCategory, onDeleteCategory, onDeleteCategoriesBulk, onReorderCategory, onReorder, onCopyToMaster, onCopyToMixer, onCopyBulkToMaster, onCopyBulkToMixer, onMixAttributes, onInsertText, onCopyToParts, lang, theme, activeTab = 'parts', setActiveTab, onExport, onImportFileSelect, children
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isDuplicateModalOpen, setIsDuplicateModalOpen] = useState(false);
@@ -63,8 +64,14 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   const [draggedPart, setDraggedPart] = useState<{ id: string, category: string } | null>(null);
   const [copiedPartId, setCopiedPartId] = useState<string | null>(null);
   const [draggedCategory, setDraggedCategory] = useState<{ name: string, section: number } | null>(null);
+  const [dragOverCategory, setDragOverCategory] = useState<{ section: number, name: string } | null>(null);
+  const [dragOverSectionForCat, setDragOverSectionForCat] = useState<number | null>(null);
   const [draggedSection, setDraggedSection] = useState<number | null>(null);
   const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(new Set());
+  const [isCatSelectDeleteMode, setIsCatSelectDeleteMode] = useState(false);
+  const [selectedDeleteCategories, setSelectedDeleteCategories] = useState<Set<string>>(new Set());
+  const [lastSelectedDeleteCatIdx, setLastSelectedDeleteCatIdx] = useState<number | null>(null);
+  const [confirmBulkDeleteCategories, setConfirmBulkDeleteCategories] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmQuickDeleteId, setConfirmQuickDeleteId] = useState<string | null>(null);
   const [expandedActionId, setExpandedActionId] = useState<string | null>(null);
@@ -146,6 +153,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   const handleSectionDragStart = (e: React.DragEvent, sectionId: number) => {
     setDraggedSection(sectionId);
     e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', `sec:${sectionId}`);
     setTimeout(() => {
       if (e.target instanceof HTMLElement) {
         e.target.style.opacity = '0.5';
@@ -154,13 +162,25 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   };
   const handleSectionDragEnd = (e: React.DragEvent) => {
     setDraggedSection(null);
+    setDragOverCategory(null);
+    setDragOverSectionForCat(null);
     if (e.target instanceof HTMLElement) {
       e.target.style.opacity = '1';
     }
   };
   const handleSectionDragOver = (e: React.DragEvent, targetSectionId: number) => {
     e.preventDefault();
-    if (draggedCategory) { e.dataTransfer.dropEffect = 'move'; return; }
+    if (draggedCategory) {
+      e.dataTransfer.dropEffect = 'move';
+      if (draggedCategory.section !== targetSectionId) {
+        if (dragOverSectionForCat !== targetSectionId) {
+          setDragOverSectionForCat(targetSectionId);
+        }
+      } else if (dragOverSectionForCat !== null) {
+        setDragOverSectionForCat(null);
+      }
+      return;
+    }
     if (draggedSection !== null && draggedSection !== targetSectionId) {
       setSectionOrder(prev => {
         const fromIdx = prev.indexOf(draggedSection);
@@ -180,6 +200,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
     e.stopPropagation();
     setDraggedCategory({ name, section });
     e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', `cat:${section}:${name}`);
     setTimeout(() => {
       if (e.target instanceof HTMLElement) {
         e.target.style.opacity = '0.5';
@@ -189,6 +210,8 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   const handleCatDragEnd = (e: React.DragEvent) => {
     e.stopPropagation();
     setDraggedCategory(null);
+    setDragOverCategory(null);
+    setDragOverSectionForCat(null);
     if (e.target instanceof HTMLElement) {
       e.target.style.opacity = '1';
     }
@@ -197,30 +220,39 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   const handleSectionContainerDrop = (e: React.DragEvent, section: number) => {
     e.preventDefault();
     if (!draggedCategory) return;
-    if (draggedCategory.section === section) return;
+    const src = draggedCategory;
+    setDraggedCategory(null);
+    setDragOverCategory(null);
+    setDragOverSectionForCat(null);
+    if (src.section === section) return;
     if (onReorderCategory) {
-      onReorderCategory(draggedCategory.section, draggedCategory.name, section);
+      onReorderCategory(src.section, src.name, section);
     }
   };
 
-  const handleCatDragOver = (e: React.DragEvent, section: number) => {
+  const handleCatDragOver = (e: React.DragEvent, targetName: string, section: number) => {
+    if (!draggedCategory) return;
     e.stopPropagation();
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
-  };
-  const handleCatDrop = (e: React.DragEvent, targetName: string, section: number) => {
-    e.preventDefault();
-    if (!draggedCategory || (draggedCategory.section === section && draggedCategory.name === targetName)) return;
-    if (onReorderCategory) {
-      onReorderCategory(draggedCategory.section, draggedCategory.name, section, targetName);
+    if (dragOverSectionForCat !== null) {
+      setDragOverSectionForCat(null);
+    }
+    if (!dragOverCategory || dragOverCategory.section !== section || dragOverCategory.name !== targetName) {
+      setDragOverCategory({ section, name: targetName });
     }
   };
-
-  const handleSectionDrop = (e: React.DragEvent, section: number) => {
+  const handleCatDrop = (e: React.DragEvent, targetName: string, section: number) => {
+    if (!draggedCategory) return;
+    e.stopPropagation();
     e.preventDefault();
-    if (!draggedCategory || draggedCategory.section === section) return;
+    const src = draggedCategory;
+    setDraggedCategory(null);
+    setDragOverCategory(null);
+    setDragOverSectionForCat(null);
+    if (src.section === section && src.name === targetName) return;
     if (onReorderCategory) {
-      onReorderCategory(draggedCategory.section, draggedCategory.name, section);
+      onReorderCategory(src.section, src.name, section, targetName);
     }
   };
 
@@ -228,6 +260,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
     e.stopPropagation();
     setDraggedPart({ id, category });
     e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', id);
     setTimeout(() => {
       if (e.target instanceof HTMLElement) {
         e.target.style.opacity = '0.5';
@@ -244,9 +277,10 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   };
 
   const handleDragOver = (e: React.DragEvent, category: string) => {
+    if (!draggedPart) return;
     e.stopPropagation();
     e.preventDefault();
-    if (draggedPart?.category === category) {
+    if (draggedPart.category === category) {
       e.dataTransfer.dropEffect = 'move';
     } else {
       e.dataTransfer.dropEffect = 'none';
@@ -254,9 +288,10 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   };
 
   const handleDrop = (e: React.DragEvent, id: string, category: string) => {
+    if (!draggedPart) return;
     e.stopPropagation();
     e.preventDefault();
-    if (!draggedPart || draggedPart.category !== category || draggedPart.id === id) return;
+    if (draggedPart.category !== category || draggedPart.id === id) return;
     if (onReorder) {
       onReorder(draggedPart.id, id);
     }
@@ -416,6 +451,18 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
     return sections;
   }, [filteredParts, customCategories, customSectionNames, lang]);
 
+  const orderedCategoryKeys = useMemo(() => {
+    const keys: string[] = [];
+    sectionOrder.forEach(secNum => {
+      const sec = groupedParts[secNum as keyof typeof groupedParts];
+      if (!sec) return;
+      Object.keys(sec.categories).forEach(cat => {
+        keys.push(`${secNum}:::${cat}`);
+      });
+    });
+    return keys;
+  }, [groupedParts, sectionOrder]);
+
   const startEdit = (part: VariationPart, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -541,15 +588,33 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
               <span className="absolute left-2.5 top-2.5 opacity-30 font-mono text-[10px] text-text-main">/</span>
             </div>
           </div>
-          <div className="flex justify-between items-center">
-            
-            <button 
-              onClick={() => setIsDuplicateModalOpen(true)}
-              className="px-2.5 py-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface transition-colors text-text-main flex items-center justify-center gap-1.5 shrink-0"
-            >
-              <Search size={12} />
-              {lang === 'en' ? 'Find Duplicates' : '重複サーチ'}
-            </button>
+          <div className="flex flex-wrap justify-between items-center gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <button 
+                onClick={() => setIsDuplicateModalOpen(true)}
+                className="px-2.5 py-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface transition-colors text-text-main flex items-center justify-center gap-1.5 shrink-0"
+              >
+                <Search size={12} />
+                {lang === 'en' ? 'Find Duplicates' : '重複サーチ'}
+              </button>
+              {onDeleteCategoriesBulk && !isCatSelectDeleteMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedDeleteCategories(new Set());
+                    setLastSelectedDeleteCatIdx(null);
+                    setConfirmBulkDeleteCategories(false);
+                    setIsCatSelectDeleteMode(true);
+                  }}
+                  disabled={orderedCategoryKeys.length === 0}
+                  className="px-2.5 py-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors flex items-center justify-center gap-1 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  title={lang === 'en' ? 'Select categories to bulk delete' : 'カテゴリーを選んで一括削除'}
+                >
+                  <CheckSquare size={12} />
+                  {lang === 'en' ? 'SELECT CATS' : 'カテゴリ選択削除'}
+                </button>
+              )}
+            </div>
             <div className="flex items-center border border-border-main bg-bg-input shadow-xs">
               <button 
                 onClick={handleCollapsePrev}
@@ -583,6 +648,40 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
               </div>
             </div>
           </div>
+          {onDeleteCategoriesBulk && isCatSelectDeleteMode && (
+            <div className="flex items-center justify-between gap-2 p-2 bg-bg-surface border border-border-hover">
+              <span className="text-[10px] font-mono font-bold text-text-main">
+                {lang === 'en'
+                  ? `Selected categories: ${selectedDeleteCategories.size}`
+                  : `削除対象カテゴリ: ${selectedDeleteCategories.size}件`}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={selectedDeleteCategories.size === 0}
+                  onClick={() => setConfirmBulkDeleteCategories(true)}
+                  className="px-2.5 py-1 text-[10px] font-mono font-bold border border-red-600 bg-red-600 hover:bg-red-700 disabled:bg-bg-input disabled:border-border-main disabled:text-text-dim text-white transition-colors uppercase flex items-center gap-1 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  {lang === 'en'
+                    ? `DELETE (${selectedDeleteCategories.size})`
+                    : `削除実行 (${selectedDeleteCategories.size})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmBulkDeleteCategories(false);
+                    setIsCatSelectDeleteMode(false);
+                    setSelectedDeleteCategories(new Set());
+                    setLastSelectedDeleteCatIdx(null);
+                  }}
+                  className="px-2.5 py-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-panel text-text-main transition-colors uppercase cursor-pointer"
+                >
+                  {t('cancel', lang)}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
         
         
@@ -605,7 +704,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
                 onDragOver={(e) => handleSectionDragOver(e, Number(secId))} onDrop={(e) => handleSectionContainerDrop(e, Number(secId))}
               >
                 <div 
-                  draggable={editingId === null && editingCategory === null && editingSectionId === null} 
+                  draggable={!isCatSelectDeleteMode && editingId === null && editingCategory === null && editingSectionId === null} 
                   onDragStart={(e) => handleSectionDragStart(e, Number(secId))} 
                   onDragEnd={handleSectionDragEnd} 
                   style={{ cursor: editingSectionId === null ? "pointer" : "default" }}
@@ -614,7 +713,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
                       toggleSectionCollapse(Number(secId));
                     }
                   }}
-                  className={`flex items-center justify-between p-2 border border-border-main border-l-4 ${borderBarColor} bg-gray-500/15 hover:bg-gray-500/20 shadow-xs group text-text-main select-none transition-colors`}
+                  className={`flex items-center justify-between p-2 border ${dragOverSectionForCat === Number(secId) ? 'border-text-main ring-2 ring-text-main/50 bg-bg-surface' : 'border-border-main bg-gray-500/15 hover:bg-gray-500/20'} border-l-4 ${borderBarColor} shadow-xs group text-text-main select-none transition-colors`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="flex flex-col shrink-0" onClick={(e) => e.stopPropagation()}>
@@ -706,14 +805,23 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
                     >
                     {catEntries.map(([category, catParts]) => {
                       const totalCount = catParts.length;
-                      return (
+                      const catKey = `${secIdNum}:::${category}`;
+                      const catFlatIdx = orderedCategoryKeys.indexOf(catKey);
+                      const isCatMarkedForDelete = isCatSelectDeleteMode && selectedDeleteCategories.has(catKey);
+                      const isCatDropTarget = Boolean(
+                        draggedCategory &&
+                        dragOverCategory?.section === Number(secId) &&
+                        dragOverCategory?.name === category &&
+                        !(draggedCategory.section === Number(secId) && draggedCategory.name === category)
+                      );
 
+                      return (
                         <div 
                           key={category}
-                          draggable={editingId === null && editingCategory === null && editingSectionId === null}
+                          draggable={!isCatSelectDeleteMode && editingId === null && editingCategory === null && editingSectionId === null}
                           onDragStart={(e) => handleCatDragStart(e, category, Number(secId))}
                           onDragEnd={handleCatDragEnd}
-                          onDragOver={(e) => handleCatDragOver(e, Number(secId))}
+                          onDragOver={(e) => handleCatDragOver(e, category, Number(secId))}
                           onDrop={(e) => handleCatDrop(e, category, Number(secId))}
                         >
                         <Accordion 
@@ -725,6 +833,51 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
                           defaultOpen={false}
                           expandId={expandId}
                           collapseId={collapseId}
+                          showDragHandle={!isCatSelectDeleteMode}
+                          isDropTarget={isCatDropTarget}
+                          isSelectedForDelete={isCatMarkedForDelete}
+                          selectionCheckbox={
+                            isCatSelectDeleteMode ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (e.shiftKey && lastSelectedDeleteCatIdx !== null && catFlatIdx !== -1) {
+                                    const start = Math.min(lastSelectedDeleteCatIdx, catFlatIdx);
+                                    const end = Math.max(lastSelectedDeleteCatIdx, catFlatIdx);
+                                    const shouldSelect = !selectedDeleteCategories.has(catKey);
+                                    setSelectedDeleteCategories(prev => {
+                                      const next = new Set(prev);
+                                      for (let i = start; i <= end; i++) {
+                                        const k = orderedCategoryKeys[i];
+                                        if (k) {
+                                          if (shouldSelect) next.add(k);
+                                          else next.delete(k);
+                                        }
+                                      }
+                                      return next;
+                                    });
+                                  } else {
+                                    setSelectedDeleteCategories(prev => {
+                                      const next = new Set(prev);
+                                      if (next.has(catKey)) next.delete(catKey);
+                                      else next.add(catKey);
+                                      return next;
+                                    });
+                                  }
+                                  if (catFlatIdx !== -1) {
+                                    setLastSelectedDeleteCatIdx(catFlatIdx);
+                                  }
+                                }}
+                                className="flex items-center justify-center p-0.5 -ml-0.5 shrink-0 cursor-pointer hover:opacity-80 text-text-main"
+                                title={lang === 'en' ? 'Check to mark category for deletion (Shift+Click for range)' : 'チェックを入れて削除対象に選択（Shift+クリックで範囲選択）'}
+                              >
+                                {isCatMarkedForDelete
+                                  ? <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+                                  : <Square className="w-3.5 h-3.5 opacity-55 shrink-0" />}
+                              </button>
+                            ) : undefined
+                          }
                           onEdit={onRenameCategory ? (newName) => onRenameCategory(Number(secId), category, newName) : undefined}
                           onDelete={onDeleteCategory ? () => setConfirmDeleteCategoryData({ section: Number(secId), name: category }) : undefined}
                           onAdd={(e) => {
@@ -1085,6 +1238,32 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
           setConfirmDeleteCategoryData(null);
         }}
         onCancel={() => setConfirmDeleteCategoryData(null)}
+        lang={lang}
+      />
+      <ConfirmModal
+        isOpen={confirmBulkDeleteCategories}
+        message={
+          lang === 'en'
+            ? `Are you sure you want to delete the ${selectedDeleteCategories.size} selected category(ies) and all their parts?`
+            : `選択した ${selectedDeleteCategories.size} 件のカテゴリー（内のパーツを含む）を本当に削除しますか？`
+        }
+        onConfirm={() => {
+          if (onDeleteCategoriesBulk && selectedDeleteCategories.size > 0) {
+            const itemsToDelete = Array.from(selectedDeleteCategories).map((k: string) => {
+              const idx = k.indexOf(':::');
+              const sec = Number(k.slice(0, idx));
+              const name = k.slice(idx + 3);
+              return { section: sec, name };
+            });
+            onDeleteCategoriesBulk(itemsToDelete);
+          }
+          setConfirmBulkDeleteCategories(false);
+          setIsCatSelectDeleteMode(false);
+          setSelectedDeleteCategories(new Set());
+          setLastSelectedDeleteCatIdx(null);
+          setBulkSelectedIds(new Set());
+        }}
+        onCancel={() => setConfirmBulkDeleteCategories(false)}
         lang={lang}
       />
       <ConfirmModal

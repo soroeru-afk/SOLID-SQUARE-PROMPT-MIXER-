@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Plus, Pencil, Trash2, Check, X } from 'lucide-react';
+import { Plus, Pencil, Trash2, Check, X, GripVertical } from 'lucide-react';
 
 interface AccordionProps {
   title: string;
@@ -13,10 +13,30 @@ interface AccordionProps {
   onEditEnd?: () => void;
   expandId?: number;
   collapseId?: number;
+  showDragHandle?: boolean;
+  isDropTarget?: boolean;
+  selectionCheckbox?: React.ReactNode;
+  isSelectedForDelete?: boolean;
   children: React.ReactNode;
 }
 
-export const Accordion: React.FC<AccordionProps> = ({ title, badge, defaultOpen = false, onAdd, onEdit, onDelete, onEditStart, onEditEnd, expandId, collapseId, children }) => {
+export const Accordion: React.FC<AccordionProps> = ({
+  title,
+  badge,
+  defaultOpen = false,
+  onAdd,
+  onEdit,
+  onDelete,
+  onEditStart,
+  onEditEnd,
+  expandId,
+  collapseId,
+  showDragHandle = false,
+  isDropTarget = false,
+  selectionCheckbox,
+  isSelectedForDelete = false,
+  children,
+}) => {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [isEditing, setIsEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(title);
@@ -29,8 +49,14 @@ export const Accordion: React.FC<AccordionProps> = ({ title, badge, defaultOpen 
     if (collapseId && collapseId > 0) setIsOpen(false);
   }, [collapseId]);
 
+  const containerBorderClass = isDropTarget
+    ? 'border-2 border-text-main ring-2 ring-text-main/40 bg-bg-surface/40'
+    : isSelectedForDelete
+      ? 'border-2 border-text-main ring-1 ring-inset ring-text-main/40'
+      : 'border border-border-main';
+
   return (
-    <div className="bg-bg-panel border border-border-main overflow-hidden">
+    <div className={`bg-bg-panel overflow-hidden transition-colors ${containerBorderClass}`}>
       <div 
         className="w-full flex items-center justify-between p-2 hover:bg-bg-input transition-colors border-b border-border-main group cursor-pointer"
         onClick={() => !isEditing && setIsOpen(!isOpen)}
@@ -75,6 +101,10 @@ export const Accordion: React.FC<AccordionProps> = ({ title, badge, defaultOpen 
           </div>
         ) : (
           <div className="flex items-center gap-2 flex-1 min-w-0">
+            {selectionCheckbox}
+            {!selectionCheckbox && showDragHandle && (
+              <GripVertical className="w-3.5 h-3.5 text-text-dim opacity-45 group-hover:opacity-100 shrink-0 cursor-grab active:cursor-grabbing" />
+            )}
             <span className="text-xs font-mono font-bold text-text-main uppercase truncate">{title}</span>
             {badge !== undefined && badge > 0 && (
               <span className="badge-count text-white text-[10px] font-bold px-1.5 py-0.5 leading-none min-w-[20px] text-center shadow-sm">
@@ -86,7 +116,7 @@ export const Accordion: React.FC<AccordionProps> = ({ title, badge, defaultOpen 
 
         {!isEditing && (
           <div className="flex items-center gap-2">
-            {onDelete && (
+            {!selectionCheckbox && onDelete && (
               <button 
                 onClick={(e) => { e.stopPropagation(); onDelete(); }}
                 className="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-text-dim transition-opacity"
@@ -94,7 +124,7 @@ export const Accordion: React.FC<AccordionProps> = ({ title, badge, defaultOpen 
                 <Trash2 className="w-3 h-3" />
               </button>
             )}
-            {onEdit && (
+            {!selectionCheckbox && onEdit && (
               <button 
                 onClick={(e) => { e.stopPropagation(); setIsEditing(true); setEditTitle(title); onEditStart?.(); }}
                 className="opacity-0 group-hover:opacity-100 p-1 hover:text-blue-400 text-text-dim transition-opacity"
@@ -102,7 +132,7 @@ export const Accordion: React.FC<AccordionProps> = ({ title, badge, defaultOpen 
                 <Pencil className="w-3 h-3" />
               </button>
             )}
-            {onAdd && (
+            {!selectionCheckbox && onAdd && (
               <div 
                 onClick={(e) => { e.stopPropagation(); setIsOpen(true); onAdd(e); }}
                 className="opacity-0 group-hover:opacity-100 px-1.5 py-0.5 flex items-center gap-1 hover:text-blue-400 text-text-dim transition-opacity border border-transparent hover:border-blue-500/30 cursor-pointer"
