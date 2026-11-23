@@ -1423,6 +1423,92 @@ export default function App() {
     });
   };
 
+  const handleMoveBulkCategories = (
+    items: { section: number; name: string }[],
+    direction: 'top' | 'up' | 'down' | 'bottom'
+  ) => {
+    if (!items || items.length === 0) return;
+    const getEffSec = (s: number) => ([1, 2, 3, 4].includes(s) ? s : 5);
+
+    const bySection = new Map<number, Set<string>>();
+    items.forEach(item => {
+      const sec = getEffSec(item.section);
+      if (!bySection.has(sec)) bySection.set(sec, new Set());
+      bySection.get(sec)!.add(item.name);
+    });
+
+    setData(prev => {
+      const normalizedCustom = (prev.customCategories || []).map(c => ({
+        ...c,
+        section: getEffSec(c.section) as 1 | 2 | 3 | 4 | 5,
+      }));
+
+      const untouchedCustom = normalizedCustom.filter(c => !bySection.has(c.section));
+      const reorderedCustom: { name: string; section: 1 | 2 | 3 | 4 | 5 }[] = [];
+
+      bySection.forEach((selectedSet, sec) => {
+        const secList: string[] = [];
+        const seen = new Set<string>();
+
+        normalizedCustom
+          .filter(c => c.section === sec)
+          .forEach(c => {
+            if (!seen.has(c.name)) {
+              seen.add(c.name);
+              secList.push(c.name);
+            }
+          });
+
+        prev.parts
+          .filter(p => getEffSec(p.section) === sec)
+          .forEach(p => {
+            if (!seen.has(p.category)) {
+              seen.add(p.category);
+              secList.push(p.category);
+            }
+          });
+
+        const selectedItems = secList.filter(name => selectedSet.has(name));
+        if (selectedItems.length === 0) {
+          secList.forEach(name => reorderedCustom.push({ name, section: sec as 1 | 2 | 3 | 4 | 5 }));
+          return;
+        }
+
+        let nextSecList = [...secList];
+        if (direction === 'top') {
+          const unselectedItems = secList.filter(name => !selectedSet.has(name));
+          nextSecList = [...selectedItems, ...unselectedItems];
+        } else if (direction === 'bottom') {
+          const unselectedItems = secList.filter(name => !selectedSet.has(name));
+          nextSecList = [...unselectedItems, ...selectedItems];
+        } else if (direction === 'up') {
+          for (let i = 1; i < nextSecList.length; i++) {
+            if (selectedSet.has(nextSecList[i]) && !selectedSet.has(nextSecList[i - 1])) {
+              const temp = nextSecList[i - 1];
+              nextSecList[i - 1] = nextSecList[i];
+              nextSecList[i] = temp;
+            }
+          }
+        } else if (direction === 'down') {
+          for (let i = nextSecList.length - 2; i >= 0; i--) {
+            if (selectedSet.has(nextSecList[i]) && !selectedSet.has(nextSecList[i + 1])) {
+              const temp = nextSecList[i + 1];
+              nextSecList[i + 1] = nextSecList[i];
+              nextSecList[i] = temp;
+            }
+          }
+        }
+
+        nextSecList.forEach(name => reorderedCustom.push({ name, section: sec as 1 | 2 | 3 | 4 | 5 }));
+      });
+
+      return {
+        ...prev,
+        customCategories: [...untouchedCustom, ...reorderedCustom],
+      };
+    });
+  };
+
   const handleRenameSection = (section: number, newName: string) => {
     setData(prev => ({
       ...prev,
@@ -2807,6 +2893,7 @@ export default function App() {
                     onRenameCategory={handleRenameCategory}
                     onDeleteCategory={handleDeleteCategory}
                     onDeleteCategoriesBulk={handleDeleteCategoriesBulk}
+                    onMoveCategoriesBulk={handleMoveBulkCategories}
                     onReorderCategory={handleReorderCategory}
                     selectedIds={selectedPartIds}
                     onTogglePart={handleTogglePart}

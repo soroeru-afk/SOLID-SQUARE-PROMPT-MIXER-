@@ -31,6 +31,7 @@ interface VariationColumnProps {
   onRenameCategory?: (section: number, oldName: string, newName: string) => void;
   onDeleteCategory?: (section: number, name: string) => void;
   onDeleteCategoriesBulk?: (items: { section: number; name: string }[]) => void;
+  onMoveCategoriesBulk?: (items: { section: number; name: string }[], direction: 'top' | 'up' | 'down' | 'bottom') => void;
   onReorderCategory?: (draggedSection: number, draggedCat: string, targetSection: number, targetCat?: string) => void;
   onReorder?: (draggedId: string, targetId: string) => void;
   onCopyToMaster?: (part: VariationPart) => void;
@@ -50,7 +51,7 @@ interface VariationColumnProps {
 }
 
 export const VariationColumn: React.FC<VariationColumnProps> = ({ 
-  parts, customCategories = [], customSectionNames = {}, onRenameSection, selectedIds, onTogglePart, onTogglePin, onTogglePartNegative, onAdd, onUpdate, onDuplicate, onDelete, onDeleteBulk, onDeleteAll, onAddCategory, onRenameCategory, onDeleteCategory, onDeleteCategoriesBulk, onReorderCategory, onReorder, onCopyToMaster, onCopyToMixer, onCopyBulkToMaster, onCopyBulkToMixer, onMixAttributes, onInsertText, onCopyToParts, lang, theme, activeTab = 'parts', setActiveTab, onExport, onImportFileSelect, children
+  parts, customCategories = [], customSectionNames = {}, onRenameSection, selectedIds, onTogglePart, onTogglePin, onTogglePartNegative, onAdd, onUpdate, onDuplicate, onDelete, onDeleteBulk, onDeleteAll, onAddCategory, onRenameCategory, onDeleteCategory, onDeleteCategoriesBulk, onMoveCategoriesBulk, onReorderCategory, onReorder, onCopyToMaster, onCopyToMixer, onCopyBulkToMaster, onCopyBulkToMixer, onMixAttributes, onInsertText, onCopyToParts, lang, theme, activeTab = 'parts', setActiveTab, onExport, onImportFileSelect, children
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isDuplicateModalOpen, setIsDuplicateModalOpen] = useState(false);
@@ -597,7 +598,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
                 <Search size={12} />
                 {lang === 'en' ? 'Find Duplicates' : '重複サーチ'}
               </button>
-              {onDeleteCategoriesBulk && !isCatSelectDeleteMode && (
+              {(onDeleteCategoriesBulk || onMoveCategoriesBulk) && !isCatSelectDeleteMode && (
                 <button
                   type="button"
                   onClick={() => {
@@ -608,10 +609,10 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
                   }}
                   disabled={orderedCategoryKeys.length === 0}
                   className="px-2.5 py-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors flex items-center justify-center gap-1 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                  title={lang === 'en' ? 'Select categories to bulk delete' : 'カテゴリーを選んで一括削除'}
+                  title={lang === 'en' ? 'Select categories to reorder or bulk delete' : 'カテゴリーを選んで並び替え・一括削除'}
                 >
                   <CheckSquare size={12} />
-                  {lang === 'en' ? 'SELECT CATS' : 'カテゴリ選択削除'}
+                  {lang === 'en' ? 'SELECT CATS' : 'カテゴリ選択'}
                 </button>
               )}
             </div>
@@ -648,40 +649,95 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
               </div>
             </div>
           </div>
-          {onDeleteCategoriesBulk && isCatSelectDeleteMode && (
-            <div className="flex items-center justify-between gap-2 p-2 bg-bg-surface border border-border-hover">
-              <span className="text-[10px] font-mono font-bold text-text-main">
-                {lang === 'en'
-                  ? `Selected categories: ${selectedDeleteCategories.size}`
-                  : `削除対象カテゴリ: ${selectedDeleteCategories.size}件`}
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={selectedDeleteCategories.size === 0}
-                  onClick={() => setConfirmBulkDeleteCategories(true)}
-                  className="px-2.5 py-1 text-[10px] font-mono font-bold border border-red-600 bg-red-600 hover:bg-red-700 disabled:bg-bg-input disabled:border-border-main disabled:text-text-dim text-white transition-colors uppercase flex items-center gap-1 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <Trash2 className="w-3 h-3" />
+          {(onDeleteCategoriesBulk || onMoveCategoriesBulk) && isCatSelectDeleteMode && (() => {
+            const getSelectedCategoryItems = () =>
+              Array.from(selectedDeleteCategories).map((k: string) => {
+                const idx = k.indexOf(':::');
+                return { section: Number(k.slice(0, idx)), name: k.slice(idx + 3) };
+              });
+            const hasCatSelection = selectedDeleteCategories.size > 0;
+            const handleMoveCats = (dir: 'top' | 'up' | 'down' | 'bottom') => {
+              if (!onMoveCategoriesBulk || !hasCatSelection) return;
+              onMoveCategoriesBulk(getSelectedCategoryItems(), dir);
+              setLastSelectedDeleteCatIdx(null);
+            };
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2 bg-bg-surface border border-border-hover">
+                <span className="text-[10px] font-mono font-bold text-text-main">
                   {lang === 'en'
-                    ? `DELETE (${selectedDeleteCategories.size})`
-                    : `削除実行 (${selectedDeleteCategories.size})`}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmBulkDeleteCategories(false);
-                    setIsCatSelectDeleteMode(false);
-                    setSelectedDeleteCategories(new Set());
-                    setLastSelectedDeleteCatIdx(null);
-                  }}
-                  className="px-2.5 py-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-panel text-text-main transition-colors uppercase cursor-pointer"
-                >
-                  {t('cancel', lang)}
-                </button>
+                    ? `Selected: ${selectedDeleteCategories.size}`
+                    : `選択中: ${selectedDeleteCategories.size}件`}
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {onMoveCategoriesBulk && (
+                    <div className="flex items-center gap-1 pr-1.5 border-r border-border-main">
+                      <button
+                        type="button"
+                        disabled={!hasCatSelection}
+                        onClick={() => handleMoveCats('top')}
+                        className="w-6 h-6 flex items-center justify-center border border-border-main bg-bg-input hover:bg-bg-panel text-text-main transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        title={lang === 'en' ? 'Move to Top' : '一番上へ移動'}
+                      >
+                        <ChevronsUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasCatSelection}
+                        onClick={() => handleMoveCats('up')}
+                        className="w-6 h-6 flex items-center justify-center border border-border-main bg-bg-input hover:bg-bg-panel text-text-main transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        title={lang === 'en' ? 'Move Up' : '1つ上へ移動'}
+                      >
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasCatSelection}
+                        onClick={() => handleMoveCats('down')}
+                        className="w-6 h-6 flex items-center justify-center border border-border-main bg-bg-input hover:bg-bg-panel text-text-main transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        title={lang === 'en' ? 'Move Down' : '1つ下へ移動'}
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasCatSelection}
+                        onClick={() => handleMoveCats('bottom')}
+                        className="w-6 h-6 flex items-center justify-center border border-border-main bg-bg-input hover:bg-bg-panel text-text-main transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        title={lang === 'en' ? 'Move to Bottom' : '一番下へ移動'}
+                      >
+                        <ChevronsDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                  {onDeleteCategoriesBulk && (
+                    <button
+                      type="button"
+                      disabled={!hasCatSelection}
+                      onClick={() => setConfirmBulkDeleteCategories(true)}
+                      className="px-2.5 py-1 text-[10px] font-mono font-bold border border-red-600 bg-red-600 hover:bg-red-700 disabled:bg-bg-input disabled:border-border-main disabled:text-text-dim text-white transition-colors uppercase flex items-center gap-1 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      {lang === 'en'
+                        ? `DELETE (${selectedDeleteCategories.size})`
+                        : `削除実行 (${selectedDeleteCategories.size})`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmBulkDeleteCategories(false);
+                      setIsCatSelectDeleteMode(false);
+                      setSelectedDeleteCategories(new Set());
+                      setLastSelectedDeleteCatIdx(null);
+                    }}
+                    className="px-2.5 py-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-panel text-text-main transition-colors uppercase cursor-pointer"
+                  >
+                    {t('cancel', lang)}
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
         
         
@@ -870,7 +926,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
                                   }
                                 }}
                                 className="flex items-center justify-center p-0.5 -ml-0.5 shrink-0 cursor-pointer hover:opacity-80 text-text-main"
-                                title={lang === 'en' ? 'Check to mark category for deletion (Shift+Click for range)' : 'チェックを入れて削除対象に選択（Shift+クリックで範囲選択）'}
+                                title={lang === 'en' ? 'Check to select category (Shift+Click for range)' : 'チェックを入れて選択（Shift+クリックで範囲選択）'}
                               >
                                 {isCatMarkedForDelete
                                   ? <CheckSquare className="w-3.5 h-3.5 shrink-0" />
