@@ -1515,14 +1515,123 @@ const handleResizeStart = (e: React.MouseEvent) => {
     }
   };
 
-      const handleMoveSelection = (position: 'start' | 'end') => {
+  const isDocumentLineMode = (text: string): boolean => {
+    if (!text.includes('\n')) return false;
+    if (isMemoTab) return true;
+    // Multi-line text with blank lines (e.g. chat-cleaned / paragraph-structured memo)
+    if (/\n[ \t]*\n/.test(text)) return true;
+    // Multi-line text containing Japanese prose/punctuation or structural dividers
+    if (/[ぁ-んァ-ヶ一-龠。、！？「」『』【】※・─━═]/.test(text)) return true;
+    return false;
+  };
+
+  const moveLinesInDocument = (
+    currentText: string,
+    start: number,
+    end: number,
+    mode: 'start' | 'end' | 'up' | 'down'
+  ): { newText: string; newSelectionStart: number; newSelectionEnd: number } | null => {
+    const lines = currentText.split('\n');
+    if (lines.length <= 1) return null;
+
+    const lineRanges: { start: number; end: number }[] = [];
+    let offset = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const lineStart = offset;
+      const lineEnd = offset + lines[i].length;
+      lineRanges.push({ start: lineStart, end: lineEnd });
+      offset = lineEnd + 1;
+    }
+
+    const getLineIndex = (pos: number): number => {
+      for (let i = 0; i < lineRanges.length; i++) {
+        if (pos <= lineRanges[i].end) return i;
+      }
+      return lineRanges.length - 1;
+    };
+
+    const startLine = getLineIndex(start);
+    const endLine = start === end ? startLine : getLineIndex(Math.max(start, end - 1));
+    const selected = lines.slice(startLine, endLine + 1);
+    const selectedCount = selected.length;
+
+    let newLines: string[];
+    let newStartLine: number;
+
+    if (mode === 'start') {
+      if (startLine === 0) return null;
+      const remaining = [...lines.slice(0, startLine), ...lines.slice(endLine + 1)];
+      newLines = [...selected, ...remaining];
+      newStartLine = 0;
+    } else if (mode === 'end') {
+      if (endLine >= lines.length - 1) return null;
+      const remaining = [...lines.slice(0, startLine), ...lines.slice(endLine + 1)];
+      newLines = [...remaining, ...selected];
+      newStartLine = remaining.length;
+    } else if (mode === 'up') {
+      if (startLine === 0) return null;
+      newLines = [...lines];
+      const prevLine = newLines[startLine - 1];
+      newLines.splice(startLine - 1, selectedCount + 1, ...selected, prevLine);
+      newStartLine = startLine - 1;
+    } else {
+      if (endLine >= lines.length - 1) return null;
+      newLines = [...lines];
+      const nextLine = newLines[endLine + 1];
+      newLines.splice(startLine, selectedCount + 1, nextLine, ...selected);
+      newStartLine = startLine + 1;
+    }
+
+    const newText = newLines.join('\n');
+    let newSelectionStart = 0;
+    for (let i = 0; i < newStartLine; i++) {
+      newSelectionStart += newLines[i].length + 1;
+    }
+    const movedBlockLength = newLines.slice(newStartLine, newStartLine + selectedCount).join('\n').length;
+    const newSelectionEnd = newSelectionStart + movedBlockLength;
+
+    return { newText, newSelectionStart, newSelectionEnd };
+  };
+
+  const handleMoveSelection = (position: 'start' | 'end') => {
     const isPositive = activeEditor !== 'negative';
     const textarea = isPositive ? positiveTextRef.current : negativeTextRef.current;
+    const highlightEl = isPositive ? positiveHighlightRef.current : negativeHighlightRef.current;
     if (!textarea) return;
     
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
     const currentText = isPositive ? editorText : negativeEditorText;
+
+    if (isDocumentLineMode(currentText)) {
+      const result = moveLinesInDocument(currentText, start, end, position);
+      if (!result) return;
+      if (isPositive) {
+        setEditorText(result.newText);
+        setPositiveCursorPos(result.newSelectionStart);
+        if (setPositiveSelectionEnd) setPositiveSelectionEnd(result.newSelectionEnd);
+      } else {
+        setNegativeEditorText(result.newText);
+        setNegativeCursorPos(result.newSelectionStart);
+        if (setNegativeSelectionEnd) setNegativeSelectionEnd(result.newSelectionEnd);
+      }
+      setTimeout(() => {
+        if (textarea) {
+          textarea.focus();
+          textarea.setSelectionRange(result.newSelectionStart, result.newSelectionEnd);
+          if (position === 'start') {
+            textarea.scrollTop = 0;
+          } else {
+            textarea.scrollTop = textarea.scrollHeight;
+          }
+          if (highlightEl) {
+            highlightEl.scrollTop = textarea.scrollTop;
+            highlightEl.scrollLeft = textarea.scrollLeft;
+          }
+        }
+      }, 0);
+      return;
+    }
     
     const isCurrentlyVertical = currentText.includes('\n');
     const delimiter = isCurrentlyVertical ? ',\n' : ', ';
@@ -1533,7 +1642,7 @@ const handleResizeStart = (e: React.MouseEvent) => {
     let inParen = 0;
     for (let i = 0; i < currentText.length; i++) {
       if (currentText[i] === '(') inParen++;
-      else if (currentText[i] === ')') inParen--;
+      else if (currentText[i] === ')') inParen = Math.max(0, inParen - 1);
       
       if ((currentText[i] === ',' || currentText[i] === '\n') && inParen <= 0) {
         rawTokens.push({ text: currentText.substring(currentStart, i), start: currentStart, end: i });
@@ -1557,14 +1666,23 @@ const handleResizeStart = (e: React.MouseEvent) => {
       while (selStart < selEnd && currentText[selStart].match(/\s/)) selStart++;
       while (selEnd > selStart && currentText[selEnd - 1].match(/\s/)) selEnd--;
       if (selStart >= selEnd) return;
+    } else {
+      while (selStart < selEnd && /[\s,]/.test(currentText[selStart])) selStart++;
+      while (selEnd > selStart && /[\s,]/.test(currentText[selEnd - 1])) selEnd--;
+      if (selStart >= selEnd) return;
     }
     
     // Find selected tokens
-    let startIndex = tokens.findIndex(t => t.end >= selStart && t.start <= selStart);
-    let endIndex = tokens.findIndex(t => t.end >= (selEnd > selStart ? selEnd - 1 : selEnd) && t.start <= (selEnd > selStart ? selEnd - 1 : selEnd));
+    let startIndex = tokens.findIndex(t => t.end > selStart);
+    let endIndex = -1;
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      if (tokens[i].start < selEnd) {
+        endIndex = i;
+        break;
+      }
+    }
     
-    if (startIndex === -1) startIndex = 0;
-    if (endIndex === -1) endIndex = tokens.length - 1;
+    if (startIndex === -1 || endIndex === -1 || startIndex > endIndex) return;
 
     const selectedTokens = tokens.slice(startIndex, endIndex + 1);
     const unselectedTokens = tokens.filter((_, i) => i < startIndex || i > endIndex);
@@ -1612,6 +1730,10 @@ const handleResizeStart = (e: React.MouseEvent) => {
       if (textarea && newSelectionStart !== -1) {
         textarea.focus();
         textarea.setSelectionRange(newSelectionStart, newSelectionEnd);
+        if (highlightEl) {
+          highlightEl.scrollTop = textarea.scrollTop;
+          highlightEl.scrollLeft = textarea.scrollLeft;
+        }
       }
     }, 0);
   };
@@ -1619,11 +1741,41 @@ const handleResizeStart = (e: React.MouseEvent) => {
   const handleMoveSelectionStep = (direction: 'left' | 'right') => {
     const isPositive = activeEditor !== 'negative';
     const textarea = isPositive ? positiveTextRef.current : negativeTextRef.current;
+    const highlightEl = isPositive ? positiveHighlightRef.current : negativeHighlightRef.current;
     if (!textarea) return;
     
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
     const currentText = isPositive ? editorText : negativeEditorText;
+
+    if (isDocumentLineMode(currentText)) {
+      const savedScrollTop = textarea.scrollTop;
+      const savedScrollLeft = textarea.scrollLeft;
+      const result = moveLinesInDocument(currentText, start, end, direction === 'left' ? 'up' : 'down');
+      if (!result) return;
+      if (isPositive) {
+        setEditorText(result.newText);
+        setPositiveCursorPos(result.newSelectionStart);
+        if (setPositiveSelectionEnd) setPositiveSelectionEnd(result.newSelectionEnd);
+      } else {
+        setNegativeEditorText(result.newText);
+        setNegativeCursorPos(result.newSelectionStart);
+        if (setNegativeSelectionEnd) setNegativeSelectionEnd(result.newSelectionEnd);
+      }
+      setTimeout(() => {
+        if (textarea) {
+          textarea.focus({ preventScroll: true });
+          textarea.setSelectionRange(result.newSelectionStart, result.newSelectionEnd);
+          textarea.scrollTop = savedScrollTop;
+          textarea.scrollLeft = savedScrollLeft;
+          if (highlightEl) {
+            highlightEl.scrollTop = savedScrollTop;
+            highlightEl.scrollLeft = savedScrollLeft;
+          }
+        }
+      }, 0);
+      return;
+    }
 
     const isCurrentlyVertical = currentText.includes('\n');
     const delimiter = isCurrentlyVertical ? ',\n' : ', ';
@@ -1634,7 +1786,7 @@ const handleResizeStart = (e: React.MouseEvent) => {
     let inParen = 0;
     for (let i = 0; i < currentText.length; i++) {
       if (currentText[i] === '(') inParen++;
-      else if (currentText[i] === ')') inParen--;
+      else if (currentText[i] === ')') inParen = Math.max(0, inParen - 1);
       
       if ((currentText[i] === ',' || currentText[i] === '\n') && inParen <= 0) {
         rawTokens.push({ text: currentText.substring(currentStart, i), start: currentStart, end: i });
@@ -1658,14 +1810,23 @@ const handleResizeStart = (e: React.MouseEvent) => {
       while (selStart < selEnd && currentText[selStart].match(/\s/)) selStart++;
       while (selEnd > selStart && currentText[selEnd - 1].match(/\s/)) selEnd--;
       if (selStart >= selEnd) return;
+    } else {
+      while (selStart < selEnd && /[\s,]/.test(currentText[selStart])) selStart++;
+      while (selEnd > selStart && /[\s,]/.test(currentText[selEnd - 1])) selEnd--;
+      if (selStart >= selEnd) return;
     }
 
     // Find selected tokens
-    let startIndex = tokens.findIndex(t => t.end >= selStart && t.start <= selStart);
-    let endIndex = tokens.findIndex(t => t.end >= (selEnd > selStart ? selEnd - 1 : selEnd) && t.start <= (selEnd > selStart ? selEnd - 1 : selEnd));
+    let startIndex = tokens.findIndex(t => t.end > selStart);
+    let endIndex = -1;
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      if (tokens[i].start < selEnd) {
+        endIndex = i;
+        break;
+      }
+    }
     
-    if (startIndex === -1) startIndex = 0;
-    if (endIndex === -1) endIndex = tokens.length - 1;
+    if (startIndex === -1 || endIndex === -1 || startIndex > endIndex) return;
     
     const selectedTokensSet = new Set(tokens.slice(startIndex, endIndex + 1));
 
@@ -1717,6 +1878,10 @@ const handleResizeStart = (e: React.MouseEvent) => {
       if (textarea && newSelectionStart !== -1) {
         textarea.focus();
         textarea.setSelectionRange(newSelectionStart, newSelectionEnd);
+        if (highlightEl) {
+          highlightEl.scrollTop = textarea.scrollTop;
+          highlightEl.scrollLeft = textarea.scrollLeft;
+        }
       }
     }, 0);
   };
@@ -1867,8 +2032,8 @@ const handleResizeStart = (e: React.MouseEvent) => {
       </div>
 
       {/* Tools Header: Search, Replace, Copy */}
-      <div className="p-2 border-b border-border-main flex flex-wrap items-center justify-between bg-bg-panel shrink-0 gap-x-4 gap-y-2">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 flex-1">
+      <div className="p-2 border-b border-border-main flex flex-wrap items-center justify-between bg-bg-panel shrink-0 gap-x-3 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
           <div className="flex items-center gap-1 shrink-0">
             <div className="relative flex items-center">
               <input 
@@ -1996,285 +2161,37 @@ const handleResizeStart = (e: React.MouseEvent) => {
             </button>
           </div>
 
-          <div className="relative flex items-center shrink-0 ml-2">
-            <button 
-              onClick={() => setShowFormatOptions(!showFormatOptions)}
-              className={`shrink-0 whitespace-nowrap px-3 py-1.5 ${theme === 'mono' ? 'bg-bg-surface hover:bg-gray-500 hover:text-white' : 'bg-bg-surface hover:bg-border-main'} text-[10px] font-mono border border-border-hover ${showFormatOptions ? 'text-text-main bg-border-main/50' : 'text-text-dim'} transition-colors shrink-0`}
-            >
-              {lang === 'en' ? 'Format...' : 'テキスト整理...'}
-            </button>
-            
-            {showFormatOptions && (
-              <div className="absolute top-[calc(100%+4px)] left-0 bg-bg-panel border border-border-main shadow-xl flex flex-col gap-1.5 p-2 z-[100] min-w-[200px]">
-                <button 
-                  onClick={handleFormatComma}
-                  className={`px-3 h-[28px] ${theme === 'mono' ? 'bg-bg-input hover:bg-gray-500 hover:text-white' : 'bg-bg-input hover:bg-border-main'} font-mono border border-border-hover transition-colors flex items-center justify-center gap-2`}
-                  title="Toggle periods and commas"
-                >
-                  <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">.</span>
-                  <ArrowRightLeft className="w-3.5 h-3.5 text-text-dim opacity-80" />
-                  <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">,</span>
-                </button>
-                <button 
-                  onClick={handleFormatHyphen}
-                  className={`px-3 h-[28px] ${theme === 'mono' ? 'bg-bg-input hover:bg-gray-500 hover:text-white' : 'bg-bg-input hover:bg-border-main'} font-mono border border-border-hover transition-colors flex items-center justify-center gap-2`}
-                  title="Toggle periods and hyphens"
-                >
-                  <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">.</span>
-                  <ArrowRightLeft className="w-3.5 h-3.5 text-text-dim opacity-80" />
-                  <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">-</span>
-                </button>
-                <button 
-                  onClick={handleStripPunctuation}
-                  className={`px-3 h-[28px] ${theme === 'mono' ? 'bg-bg-input hover:bg-gray-500 hover:text-white' : 'bg-bg-input hover:bg-border-main'} font-mono border border-border-hover transition-colors flex items-center justify-center gap-2`}
-                  title="Toggle punctuation and spaces"
-                >
-                  <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">.,</span>
-                  <ArrowRightLeft className="w-3.5 h-3.5 text-text-dim opacity-80" />
-                  <span className="text-[10px] font-bold text-text-dim leading-none">{lang === 'en' ? 'SPACE' : '空白'}</span>
-                </button>
-              </div>
-            )}
-          </div>
         </div>
 
-        <div className="hidden xl:block w-px h-6 bg-border-main mx-1 shrink-0"></div>
         <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-          <span className="text-[10px] font-mono text-text-dim mr-1 flex items-center gap-1 font-bold">
+          <span className="text-[10px] font-mono text-text-dim mr-1 flex items-center gap-1 font-bold whitespace-nowrap">
             <Copy className="w-3.5 h-3.5" /> COPY
           </span>
           <button 
             onClick={() => handleCopy('main')}
-            className="shrink-0 w-20 h-8 text-[10px] font-mono font-bold transition-opacity btn-peper-orange bg-text-main text-bg-base border border-text-main hover:opacity-80 text-center"
+            className="shrink-0 w-20 h-8 text-[10px] font-mono font-bold transition-opacity btn-peper-orange bg-text-main text-bg-base border border-text-main hover:opacity-80 text-center whitespace-nowrap"
           >
             {t('copy_main', lang)}
           </button>
           <button 
             onClick={() => handleCopy('negative')}
-            className="shrink-0 w-20 h-8 text-[10px] font-mono font-bold transition-opacity btn-peper-orange bg-text-main text-bg-base border border-text-main hover:opacity-80 text-center"
+            className="shrink-0 w-20 h-8 text-[10px] font-mono font-bold transition-opacity btn-peper-orange bg-text-main text-bg-base border border-text-main hover:opacity-80 text-center whitespace-nowrap"
           >
             {t('copy_negative_only', lang)}
           </button>
           <button 
             onClick={() => handleCopy('all')}
-            className="shrink-0 w-20 h-8 text-[10px] font-mono font-bold transition-opacity btn-peper-orange bg-text-main text-bg-base border border-text-main hover:opacity-80 text-center"
+            className="shrink-0 w-20 h-8 text-[10px] font-mono font-bold transition-opacity btn-peper-orange bg-text-main text-bg-base border border-text-main hover:opacity-80 text-center whitespace-nowrap"
           >
             {t('copy_all', lang)}
           </button>
         </div>
       </div>
 
-      {/* Editor Toolbar (Rest) */}
-      <div className="p-2 border-b border-border-main bg-bg-base flex flex-wrap items-center gap-2 shrink-0">
-        {(() => {
-          const text = activeEditor !== 'negative' ? editorText : negativeEditorText;
-          const isVertical = text && text.includes('\n');
-          return (
-            <button 
-              onClick={handleFormatVertical}
-              className="w-[124px] h-8 px-3 text-[10px] whitespace-nowrap font-bold font-mono border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors flex items-center justify-center gap-1.5"
-              title={lang === 'en' ? "Toggle vertical/horizontal list" : "縦/横リストの切り替え"}
-            >
-              <List size={14} />
-              {lang === 'en' ? (isVertical ? 'To Horizontal' : 'To Vertical') : (isVertical ? '横並びに戻す' : '縦リストに変換')}
-            </button>
-          );
-        })()}
-        <div className="w-px h-6 bg-border-main mx-1"></div>
-        <button 
-          onClick={handleMergeDupes}
-          className="px-3 h-8 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors"
-          title="Merge duplicate phrases"
-        >
-          {t('merge_dupes', lang)}
-        </button>
-        <button 
-          onClick={handleClearAllWeights}
-          className="px-3 h-8 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors"
-          title="Clear all emphasis weights from text"
-        >
-          {t('clear_all_weights', lang)}
-        </button>
-        <div className="flex items-center space-x-1 px-2 h-8 box-border bg-bg-input border border-border-main shrink-0">
-          <span className="text-[10px] font-mono text-text-dim pr-1 font-bold">{t('global_weight', lang)}</span>
-          <button 
-            onClick={() => handleAdjustWeights(-0.1)}
-            className="px-2 py-0.5 bg-bg-surface hover:bg-border-main text-[11px] font-mono font-bold border border-border-main text-text-main transition-colors"
-            title="Decrease weight by 0.1 (applies to selection or all)"
-          >
-            -0.1
-          </button>
-          <button 
-            onClick={() => handleAdjustWeights(0.1)}
-            className="px-2 py-0.5 bg-bg-surface hover:bg-border-main text-[11px] font-mono font-bold border border-border-main text-text-main transition-colors"
-            title="Increase weight by 0.1 (applies to selection or all)"
-          >
-            +0.1
-          </button>
-        </div>
-
-        <button 
-          onClick={() => handleMoveSelection('start')}
-          className="px-3 h-8 ml-2 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors"
-          title={t('move_to_front_tooltip', lang)}
-        >
-          {t('move_to_front', lang)}
-        </button>
-        <button 
-          onClick={() => handleMoveSelectionStep('left')}
-          className="h-8 px-2 bg-bg-input hover:bg-bg-surface border border-border-main text-text-main transition-colors flex items-center justify-center"
-          title={t('move_left', lang)}
-        >
-          <ChevronLeft size={13} />
-        </button>
-        <button 
-          onClick={() => handleMoveSelectionStep('right')}
-          className="h-8 px-2 bg-bg-input hover:bg-bg-surface border border-border-main text-text-main transition-colors flex items-center justify-center"
-          title={t('move_right', lang)}
-        >
-          <ChevronRight size={13} />
-        </button>
-        <button 
-          onClick={() => handleMoveSelection('end')}
-          className="px-3 h-8 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors"
-          title={t('move_to_back_tooltip', lang)}
-        >
-          {t('move_to_back', lang)}
-        </button>
-        <div className="w-px h-6 bg-border-main mx-1"></div>
-        <div className="flex items-center space-x-1">
-          <button 
-            onClick={handleEmphasizeAdd}
-            className="px-2.5 h-8 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors"
-            title="Add Emphasis ()"
-          >+( )</button>
-          <button 
-            onClick={handleEmphasizeRemove}
-            className="px-2.5 h-8 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors"
-            title="Remove 1 Layer of Emphasis"
-          >-( )</button>
-          <button 
-            onClick={handleEmphasizeClear}
-            className="px-2.5 h-8 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors"
-            title="Clear All Emphasis"
-          >{t('emphasize_clear', lang)}</button>
-        </div>
-
-        <button 
-          onClick={handleCleanupChat}
-          className="px-3 h-8 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors"
-          title="Clean Chat Logs"
-        >
-          {t('cleanup_chat', lang) || 'CHAT CLEAN'}
-        </button>
-
-        <button 
-          onClick={handleUppercase}
-          className="px-3 h-8 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors"
-        >
-          {t('uppercase', lang)}
-        </button>
-        <button 
-          onClick={handleLowercase}
-          className="px-3 h-8 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors"
-        >
-          {t('lowercase', lang)}
-        </button>
-        <div className="w-px h-6 bg-border-main mx-1"></div>
-        <div className="flex items-center space-x-1">
-          <button
-            type="button"
-            onClick={() => handleInsertDivider('────────────────────')}
-            className="px-2.5 h-8 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
-            title={lang === 'en' ? 'Insert solid divider line' : '実線の区切り線を挿入'}
-          >
-            {lang === 'en' ? '─ SOLID' : '─ 実線'}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleInsertDivider('------------------------------------')}
-            className="px-2.5 h-8 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
-            title={lang === 'en' ? 'Insert dashed divider line' : '破線の区切り線を挿入'}
-          >
-            {lang === 'en' ? '--- DASH' : '--- 破線'}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleInsertDivider('════════════════════')}
-            className="px-2.5 h-8 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
-            title={lang === 'en' ? 'Insert double divider line' : '二重線の区切り線を挿入'}
-          >
-            {lang === 'en' ? '═ DOUBLE' : '═ 二重'}
-          </button>
-        </div>
-        <div className="w-px h-6 bg-border-main mx-1"></div>
-        <div className="flex items-center space-x-1">
-          <button 
-            onClick={() => setEditorFontSize(s => Math.max(8, s - 1))}
-            className="px-2 h-8 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main"
-          >A-</button>
-          <span className="text-[14px] font-bold font-mono text-text-main w-6 text-center shrink-0">{editorFontSize}</span>
-          <button 
-            onClick={() => setEditorFontSize(s => Math.min(24, s + 1))}
-            className="px-2 h-8 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main"
-          >A+</button>
-          
-          <select 
-            value={editorFontWeight}
-            onChange={e => setEditorFontWeight(e.target.value)}
-            className="ml-1 border border-border-main text-[10px] font-mono font-bold h-8 px-1.5 outline-none cursor-pointer uppercase tracking-wider bg-bg-input hover:bg-bg-surface text-text-main transition-colors shrink-0"
-          >
-            <option value="400">{t('font_normal', lang as Language)}</option>
-            <option value="700">{t('font_bold', lang as Language)}</option>
-          </select>
-
-          <div className="flex items-center gap-1.5 mx-2" title={lang === 'en' ? 'Line Height' : '行間'}>
-            <span className="text-[10px] font-mono font-bold text-text-main whitespace-nowrap">{lang === 'en' ? 'Line Height' : '行間'}</span>
-            <input 
-              type="range" 
-              min="1.0" 
-              max="2.5" 
-              step="0.1" 
-              value={editorLineHeight}
-              onChange={e => setEditorLineHeight(parseFloat(e.target.value))}
-              className="w-16 square-slider"
-              title={`Line Height: ${editorLineHeight}`}
-            />
-          </div>
-        </div>
-        
-        <div className="flex items-center gap-2 ml-auto">
-          <button
-            onClick={undo}
-            disabled={!canUndo}
-            className="px-3 h-8 border border-border-main bg-bg-input hover:bg-bg-surface text-[11px] font-mono font-bold transition-colors flex items-center gap-1.5 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed text-text-main"
-            title={t('undo', lang)}
-          >
-            <Undo2 className="w-3.5 h-3.5" /> {lang === 'en' ? 'UNDO' : '前に戻す'}
-          </button>
-          
-          <button
-            onClick={redo}
-            disabled={!canRedo}
-            className="px-3 h-8 border border-border-main bg-bg-input hover:bg-bg-surface text-[11px] font-mono font-bold transition-colors flex items-center gap-1.5 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed text-text-main"
-            title={lang === 'en' ? 'REDO' : '次に進む'}
-          >
-            <Redo2 className="w-3.5 h-3.5" /> {lang === 'en' ? 'REDO' : '次に進む'}
-          </button>
-          
-          <button 
-            onClick={() => { setEditorText(''); setNegativeEditorText(''); }}
-            className="px-3 h-8 border border-border-main bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold transition-colors flex items-center gap-1 shrink-0 text-text-main"
-          >
-            <Trash2 className="w-3 h-3" /> {t('clear_all', lang)}
-          </button>
-        </div>
-      </div>
-      
-      
-
-      <div className="flex-1 p-4 pt-2 overflow-y-auto bg-bg-panel flex flex-col gap-2">
-        {/* Tabs */}
+      {/* Main Editor Workspace + Always-Visible Right Tool Rail */}
+      <div className="flex-1 flex min-h-0 overflow-hidden bg-bg-panel">
+        <div className="flex-1 min-w-0 p-4 pt-2 overflow-y-auto bg-bg-panel flex flex-col gap-2">
+          {/* Tabs */}
 
       {tabs && onTabChange && (
         <div 
@@ -2815,6 +2732,343 @@ const handleResizeStart = (e: React.MouseEvent) => {
             />
           </div>
         </div>
+        </div>
+
+        {/* Always-Visible Vertical Editor Tool Rail */}
+        <aside className="w-[204px] shrink-0 border-l border-border-main bg-bg-base overflow-y-auto flex flex-col p-2.5 gap-3 select-none">
+          {/* 0. History & Clear */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
+                {lang === 'en' ? 'ACTIONS' : '操作'}
+              </span>
+              <div className="flex-1 h-px bg-border-main/60" />
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                onClick={undo}
+                disabled={!canUndo}
+                className="h-7 px-1.5 border border-border-main bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold transition-colors flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed text-text-main"
+                title={t('undo', lang)}
+              >
+                <Undo2 className="w-3 h-3 shrink-0" /> {lang === 'en' ? 'UNDO' : '前に戻す'}
+              </button>
+              <button
+                onClick={redo}
+                disabled={!canRedo}
+                className="h-7 px-1.5 border border-border-main bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold transition-colors flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed text-text-main"
+                title={lang === 'en' ? 'REDO' : '次に進む'}
+              >
+                <Redo2 className="w-3 h-3 shrink-0" /> {lang === 'en' ? 'REDO' : '次に進む'}
+              </button>
+            </div>
+            <button
+              onClick={() => { setEditorText(''); setNegativeEditorText(''); }}
+              className="w-full h-7 px-2 border border-border-main bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap text-text-main"
+            >
+              <Trash2 className="w-3 h-3 shrink-0" /> {t('clear_all', lang)}
+            </button>
+          </div>
+
+          {/* 1. Structure & Format */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
+                {lang === 'en' ? 'FORMAT' : '整形・整理'}
+              </span>
+              <div className="flex-1 h-px bg-border-main/60" />
+            </div>
+            {(() => {
+              const text = activeEditor !== 'negative' ? editorText : negativeEditorText;
+              const isVertical = text && text.includes('\n');
+              return (
+                <button
+                  onClick={handleFormatVertical}
+                  className="w-full h-7 px-2 text-[10px] whitespace-nowrap font-bold font-mono border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors flex items-center justify-center gap-1.5"
+                  title={lang === 'en' ? 'Toggle vertical/horizontal list' : '縦/横リストの切り替え'}
+                >
+                  <List size={13} />
+                  {lang === 'en' ? (isVertical ? 'To Horizontal' : 'To Vertical') : (isVertical ? '横並びに戻す' : '縦リストに変換')}
+                </button>
+              );
+            })()}
+            <div className={`grid gap-1 ${lang === 'en' ? 'grid-cols-2' : 'grid-cols-[0.82fr_1.18fr]'}`}>
+              <button
+                onClick={handleMergeDupes}
+                className="h-7 px-1 text-[9.5px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
+                title="Merge duplicate phrases"
+              >
+                {t('merge_dupes', lang)}
+              </button>
+              <button
+                onClick={handleClearAllWeights}
+                className="h-7 px-1 text-[9.5px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
+                title="Clear all emphasis weights from text"
+              >
+                {t('clear_all_weights', lang)}
+              </button>
+            </div>
+          </div>
+
+          {/* 2. Emphasis & Weight */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
+                {lang === 'en' ? 'WEIGHT' : '強調・倍率'}
+              </span>
+              <div className="flex-1 h-px bg-border-main/60" />
+            </div>
+            <div className="flex items-center justify-between gap-1 px-1.5 h-7 box-border bg-bg-input border border-border-main">
+              <span className="text-[9.5px] font-mono text-text-dim font-bold whitespace-nowrap">{t('global_weight', lang)}</span>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => handleAdjustWeights(-0.1)}
+                  className="px-2 h-5 bg-bg-surface hover:bg-border-main text-[10px] font-mono font-bold tabular-nums border border-border-main text-text-main transition-colors whitespace-nowrap"
+                  title="Decrease weight by 0.1 (applies to selection or all)"
+                >
+                  -0.1
+                </button>
+                <button
+                  onClick={() => handleAdjustWeights(0.1)}
+                  className="px-2 h-5 bg-bg-surface hover:bg-border-main text-[10px] font-mono font-bold tabular-nums border border-border-main text-text-main transition-colors whitespace-nowrap"
+                  title="Increase weight by 0.1 (applies to selection or all)"
+                >
+                  +0.1
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              <button
+                onClick={handleEmphasizeAdd}
+                className="h-7 px-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
+                title="Add Emphasis ()"
+              >
+                +( )
+              </button>
+              <button
+                onClick={handleEmphasizeRemove}
+                className="h-7 px-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
+                title="Remove 1 Layer of Emphasis"
+              >
+                -( )
+              </button>
+              <button
+                onClick={handleEmphasizeClear}
+                className="h-7 px-1 text-[9.5px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
+                title="Clear All Emphasis"
+              >
+                {t('emphasize_clear', lang)}
+              </button>
+            </div>
+          </div>
+
+          {/* 3. Position / Order */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
+                {lang === 'en' ? 'ORDER' : '順序移動'}
+              </span>
+              <div className="flex-1 h-px bg-border-main/60" />
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                onClick={() => handleMoveSelection('start')}
+                className="h-7 px-1.5 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+                title={t('move_to_front_tooltip', lang)}
+              >
+                {t('move_to_front', lang)}
+              </button>
+              <button
+                onClick={() => handleMoveSelection('end')}
+                className="h-7 px-1.5 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+                title={t('move_to_back_tooltip', lang)}
+              >
+                {t('move_to_back', lang)}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                onClick={() => handleMoveSelectionStep('left')}
+                className="h-7 px-2 bg-bg-input hover:bg-bg-surface border border-border-main text-text-main transition-colors flex items-center justify-center"
+                title={t('move_left', lang)}
+              >
+                <ChevronLeft size={14} />
+              </button>
+              <button
+                onClick={() => handleMoveSelectionStep('right')}
+                className="h-7 px-2 bg-bg-input hover:bg-bg-surface border border-border-main text-text-main transition-colors flex items-center justify-center"
+                title={t('move_right', lang)}
+              >
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          </div>
+
+          {/* 4. Text & Case */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
+                {lang === 'en' ? 'TEXT' : 'テキスト加工'}
+              </span>
+              <div className="flex-1 h-px bg-border-main/60" />
+            </div>
+            <button
+              onClick={handleCleanupChat}
+              className="w-full h-7 px-2 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+              title="Clean Chat Logs"
+            >
+              {t('cleanup_chat', lang) || 'CHAT CLEAN'}
+            </button>
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                onClick={handleUppercase}
+                className="h-7 px-1.5 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+              >
+                {t('uppercase', lang)}
+              </button>
+              <button
+                onClick={handleLowercase}
+                className="h-7 px-1.5 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+              >
+                {t('lowercase', lang)}
+              </button>
+            </div>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowFormatOptions(!showFormatOptions)}
+                className={`w-full h-7 px-2 text-[10px] font-mono font-bold border border-border-main transition-colors flex items-center justify-center whitespace-nowrap ${
+                  showFormatOptions
+                    ? 'bg-bg-surface text-text-main'
+                    : 'bg-bg-input hover:bg-bg-surface text-text-main'
+                }`}
+              >
+                {lang === 'en' ? 'Format...' : 'テキスト整理...'}
+              </button>
+              {showFormatOptions && (
+                <div className="absolute top-[calc(100%+4px)] left-0 right-0 bg-bg-panel border border-border-main shadow-xl flex flex-col gap-1.5 p-1.5 z-[100]">
+                  <button
+                    type="button"
+                    onClick={handleFormatComma}
+                    className="w-full px-2 h-7 bg-bg-input hover:bg-bg-surface font-mono border border-border-main transition-colors flex items-center justify-center gap-2 text-text-main"
+                    title="Toggle periods and commas"
+                  >
+                    <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">.</span>
+                    <ArrowRightLeft className="w-3.5 h-3.5 text-text-dim opacity-80" />
+                    <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">,</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFormatHyphen}
+                    className="w-full px-2 h-7 bg-bg-input hover:bg-bg-surface font-mono border border-border-main transition-colors flex items-center justify-center gap-2 text-text-main"
+                    title="Toggle periods and hyphens"
+                  >
+                    <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">.</span>
+                    <ArrowRightLeft className="w-3.5 h-3.5 text-text-dim opacity-80" />
+                    <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">-</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStripPunctuation}
+                    className="w-full px-2 h-7 bg-bg-input hover:bg-bg-surface font-mono border border-border-main transition-colors flex items-center justify-center gap-2 text-text-main"
+                    title="Toggle punctuation and spaces"
+                  >
+                    <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">.,</span>
+                    <ArrowRightLeft className="w-3.5 h-3.5 text-text-dim opacity-80" />
+                    <span className="text-[10px] font-bold text-text-main leading-none">{lang === 'en' ? 'SPACE' : '空白'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 5. Divider Lines */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
+                {lang === 'en' ? 'DIVIDER' : '区切り線'}
+              </span>
+              <div className="flex-1 h-px bg-border-main/60" />
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              <button
+                type="button"
+                onClick={() => handleInsertDivider('────────────────────')}
+                className="h-7 px-1 bg-bg-input hover:bg-bg-surface text-[9.5px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+                title={lang === 'en' ? 'Insert solid divider line' : '実線の区切り線を挿入'}
+              >
+                {lang === 'en' ? '─ SOLID' : '─ 実線'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleInsertDivider('------------------------------------')}
+                className="h-7 px-1 bg-bg-input hover:bg-bg-surface text-[9.5px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+                title={lang === 'en' ? 'Insert dashed divider line' : '破線の区切り線を挿入'}
+              >
+                {lang === 'en' ? '--- DASH' : '--- 破線'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleInsertDivider('════════════════════')}
+                className="h-7 px-1 bg-bg-input hover:bg-bg-surface text-[9.5px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+                title={lang === 'en' ? 'Insert double divider line' : '二重線の区切り線を挿入'}
+              >
+                {lang === 'en' ? '═ DOUBLE' : '═ 二重'}
+              </button>
+            </div>
+          </div>
+
+          {/* 6. Typography / Display */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
+                {lang === 'en' ? 'DISPLAY' : '表示設定'}
+              </span>
+              <div className="flex-1 h-px bg-border-main/60" />
+            </div>
+            <div className="grid grid-cols-[38px_1fr_38px] gap-1 items-center">
+              <button
+                onClick={() => setEditorFontSize(s => Math.max(8, s - 1))}
+                className="h-7 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors"
+              >
+                A-
+              </button>
+              <span className="h-7 flex items-center justify-center bg-bg-input border border-border-main/60 text-[12px] font-bold font-mono tabular-nums text-text-main">
+                {editorFontSize}
+              </span>
+              <button
+                onClick={() => setEditorFontSize(s => Math.min(24, s + 1))}
+                className="h-7 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors"
+              >
+                A+
+              </button>
+            </div>
+            <select
+              value={editorFontWeight}
+              onChange={e => setEditorFontWeight(e.target.value)}
+              className="w-full h-7 px-2 border border-border-main text-[10px] font-mono font-bold outline-none cursor-pointer uppercase tracking-wider bg-bg-input hover:bg-bg-surface text-text-main transition-colors"
+            >
+              <option value="400">{t('font_normal', lang as Language)}</option>
+              <option value="700">{t('font_bold', lang as Language)}</option>
+            </select>
+            <div className="flex flex-col gap-1 pt-0.5" title={lang === 'en' ? 'Line Height' : '行間'}>
+              <div className="flex items-center justify-between text-[9.5px] font-mono font-bold">
+                <span className="text-text-dim whitespace-nowrap">{lang === 'en' ? 'Line Height' : '行間'}</span>
+                <span className="text-text-main tabular-nums">{editorLineHeight.toFixed(1)}</span>
+              </div>
+              <input
+                type="range"
+                min="1.0"
+                max="2.5"
+                step="0.1"
+                value={editorLineHeight}
+                onChange={e => setEditorLineHeight(parseFloat(e.target.value))}
+                className="w-full square-slider"
+                title={`Line Height: ${editorLineHeight}`}
+              />
+            </div>
+          </div>
+        </aside>
       </div>
         
       
