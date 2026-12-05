@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Trash2, ChevronDown, Save, PlusSquare, Undo2, Redo2, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, ArrowDown, ArrowUp, Copy, Plus, X, List, ArrowRightLeft, Search, CheckSquare, Square } from 'lucide-react';
+import { Trash2, ChevronDown, Save, PlusSquare, Undo2, Redo2, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, ArrowDown, ArrowUp, Copy, Plus, X, List, ArrowRightLeft, Search, CheckSquare, Square, GripVertical } from 'lucide-react';
 import { Language, t } from '../i18n';
 import { SavePartModal } from './SavePartModal';
 import { SaveMasterModal } from './SaveMasterModal';
@@ -71,6 +71,20 @@ interface PreviewColumnProps {
   onToggleAutoOptimize?: () => void;
 }
 
+type ToolRailSectionId = 'actions' | 'format' | 'weight' | 'order' | 'text' | 'divider' | 'display';
+
+const DEFAULT_TOOL_RAIL_ORDER: ToolRailSectionId[] = [
+  'actions',
+  'format',
+  'weight',
+  'order',
+  'text',
+  'divider',
+  'display',
+];
+
+const TOOL_RAIL_ORDER_STORAGE_KEY = 'editor_tool_rail_order';
+
 export const PreviewColumn: React.FC<PreviewColumnProps> = ({
   tabs = [],
   activeTabId = '',
@@ -117,6 +131,47 @@ export const PreviewColumn: React.FC<PreviewColumnProps> = ({
   const [appliedFindText, setAppliedFindText] = useState('');
   const [draggedTabIndex, setDraggedTabIndex] = useState<number | null>(null);
   const [dragOverTabIndex, setDragOverTabIndex] = useState<number | null>(null);
+
+  const [toolRailOrder, setToolRailOrder] = useState<ToolRailSectionId[]>(() => {
+    try {
+      const saved = localStorage.getItem(TOOL_RAIL_ORDER_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const validSet = new Set<ToolRailSectionId>(DEFAULT_TOOL_RAIL_ORDER);
+          const filtered = parsed.filter((id): id is ToolRailSectionId => validSet.has(id));
+          const missing = DEFAULT_TOOL_RAIL_ORDER.filter(id => !filtered.includes(id));
+          return [...filtered, ...missing];
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_TOOL_RAIL_ORDER;
+  });
+  const [draggedToolSection, setDraggedToolSection] = useState<ToolRailSectionId | null>(null);
+  const [toolSectionDropTarget, setToolSectionDropTarget] = useState<{ id: ToolRailSectionId; position: 'before' | 'after' } | null>(null);
+  const toolSectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TOOL_RAIL_ORDER_STORAGE_KEY, JSON.stringify(toolRailOrder));
+    } catch {
+      // ignore storage errors
+    }
+  }, [toolRailOrder]);
+
+  const commitToolSectionMove = (sourceId: ToolRailSectionId, targetId: ToolRailSectionId, position: 'before' | 'after') => {
+    if (sourceId === targetId) return;
+    setToolRailOrder(prev => {
+      const next = prev.filter(id => id !== sourceId);
+      const targetIdx = next.indexOf(targetId);
+      if (targetIdx === -1) return prev;
+      const insertIdx = position === 'before' ? targetIdx : targetIdx + 1;
+      next.splice(insertIdx, 0, sourceId);
+      return next;
+    });
+  };
 
   const positiveHighlightRef = useRef<HTMLDivElement>(null);
   const negativeHighlightRef = useRef<HTMLDivElement>(null);
@@ -2734,340 +2789,407 @@ const handleResizeStart = (e: React.MouseEvent) => {
         </div>
         </div>
 
-        {/* Always-Visible Vertical Editor Tool Rail */}
-        <aside className="w-[204px] shrink-0 border-l border-border-main bg-bg-base overflow-y-auto flex flex-col p-2.5 gap-3 select-none">
-          {/* 0. History & Clear */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
-                {lang === 'en' ? 'ACTIONS' : '操作'}
-              </span>
-              <div className="flex-1 h-px bg-border-main/60" />
-            </div>
-            <div className="grid grid-cols-2 gap-1">
-              <button
-                onClick={undo}
-                disabled={!canUndo}
-                className="h-7 px-1.5 border border-border-main bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold transition-colors flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed text-text-main"
-                title={t('undo', lang)}
-              >
-                <Undo2 className="w-3 h-3 shrink-0" /> {lang === 'en' ? 'UNDO' : '前に戻す'}
-              </button>
-              <button
-                onClick={redo}
-                disabled={!canRedo}
-                className="h-7 px-1.5 border border-border-main bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold transition-colors flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed text-text-main"
-                title={lang === 'en' ? 'REDO' : '次に進む'}
-              >
-                <Redo2 className="w-3 h-3 shrink-0" /> {lang === 'en' ? 'REDO' : '次に進む'}
-              </button>
-            </div>
-            <button
-              onClick={() => { setEditorText(''); setNegativeEditorText(''); }}
-              className="w-full h-7 px-2 border border-border-main bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap text-text-main"
-            >
-              <Trash2 className="w-3 h-3 shrink-0" /> {t('clear_all', lang)}
-            </button>
-          </div>
+        {/* Always-Visible Vertical Editor Tool Rail (Draggable Sections) */}
+        <aside
+          className="w-[204px] shrink-0 border-l border-border-main bg-bg-base overflow-y-auto flex flex-col p-2.5 gap-3 select-none"
+          onDragOver={(e) => {
+            if (!draggedToolSection) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+          }}
+          onDrop={(e) => {
+            if (!draggedToolSection) return;
+            e.preventDefault();
+            if (toolSectionDropTarget) {
+              commitToolSectionMove(draggedToolSection, toolSectionDropTarget.id, toolSectionDropTarget.position);
+            }
+            setDraggedToolSection(null);
+            setToolSectionDropTarget(null);
+          }}
+        >
+          {toolRailOrder.map((sectionId, sectionIndex) => {
+            const isDragging = draggedToolSection === sectionId;
+            const isDropBefore = toolSectionDropTarget?.id === sectionId && toolSectionDropTarget.position === 'before' && draggedToolSection !== sectionId;
+            const isDropAfter = toolSectionDropTarget?.id === sectionId && toolSectionDropTarget.position === 'after' && draggedToolSection !== sectionId;
 
-          {/* 1. Structure & Format */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
-                {lang === 'en' ? 'FORMAT' : '整形・整理'}
-              </span>
-              <div className="flex-1 h-px bg-border-main/60" />
-            </div>
-            {(() => {
+            const renderHeader = (label: string) => (
+              <div
+                draggable
+                onDragStart={(e) => {
+                  e.stopPropagation();
+                  setShowFormatOptions(false);
+                  setDraggedToolSection(sectionId);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', `tool-rail:${sectionId}`);
+                  const sectionEl = toolSectionRefs.current[sectionId];
+                  if (sectionEl && e.dataTransfer.setDragImage) {
+                    e.dataTransfer.setDragImage(sectionEl, 16, 12);
+                  }
+                }}
+                onDragEnd={() => {
+                  setDraggedToolSection(null);
+                  setToolSectionDropTarget(null);
+                }}
+                className="group/rail-sec flex items-center gap-1 cursor-grab active:cursor-grabbing py-0.5"
+                title={lang === 'en' ? 'Drag to reorder section' : 'ドラッグして項目の順番を入れ替え'}
+              >
+                <GripVertical className="w-3 h-3 text-text-dim/60 group-hover/rail-sec:text-text-main shrink-0 transition-colors" />
+                <span className="text-[9px] font-mono font-bold text-text-dim group-hover/rail-sec:text-text-main tracking-wider whitespace-nowrap transition-colors">
+                  {label}
+                </span>
+                <div className="flex-1 h-px bg-border-main/60 group-hover/rail-sec:bg-border-hover transition-colors" />
+              </div>
+            );
+
+            let sectionBody: React.ReactNode = null;
+
+            if (sectionId === 'actions') {
+              sectionBody = (
+                <>
+                  {renderHeader(lang === 'en' ? 'ACTIONS' : '操作')}
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      onClick={undo}
+                      disabled={!canUndo}
+                      className="h-7 px-1.5 border border-border-main bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold transition-colors flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed text-text-main"
+                      title={t('undo', lang)}
+                    >
+                      <Undo2 className="w-3 h-3 shrink-0" /> {lang === 'en' ? 'UNDO' : '前に戻す'}
+                    </button>
+                    <button
+                      onClick={redo}
+                      disabled={!canRedo}
+                      className="h-7 px-1.5 border border-border-main bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold transition-colors flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed text-text-main"
+                      title={lang === 'en' ? 'REDO' : '次に進む'}
+                    >
+                      <Redo2 className="w-3 h-3 shrink-0" /> {lang === 'en' ? 'REDO' : '次に進む'}
+                    </button>
+                  </div>
+                  <button
+                    onClick={() => { setEditorText(''); setNegativeEditorText(''); }}
+                    className="w-full h-7 px-2 border border-border-main bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap text-text-main"
+                  >
+                    <Trash2 className="w-3 h-3 shrink-0" /> {t('clear_all', lang)}
+                  </button>
+                </>
+              );
+            } else if (sectionId === 'format') {
               const text = activeEditor !== 'negative' ? editorText : negativeEditorText;
               const isVertical = text && text.includes('\n');
-              return (
-                <button
-                  onClick={handleFormatVertical}
-                  className="w-full h-7 px-2 text-[10px] whitespace-nowrap font-bold font-mono border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors flex items-center justify-center gap-1.5"
-                  title={lang === 'en' ? 'Toggle vertical/horizontal list' : '縦/横リストの切り替え'}
-                >
-                  <List size={13} />
-                  {lang === 'en' ? (isVertical ? 'To Horizontal' : 'To Vertical') : (isVertical ? '横並びに戻す' : '縦リストに変換')}
-                </button>
+              sectionBody = (
+                <>
+                  {renderHeader(lang === 'en' ? 'FORMAT' : '整形・整理')}
+                  <button
+                    onClick={handleFormatVertical}
+                    className="w-full h-7 px-2 text-[10px] whitespace-nowrap font-bold font-mono border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors flex items-center justify-center gap-1.5"
+                    title={lang === 'en' ? 'Toggle vertical/horizontal list' : '縦/横リストの切り替え'}
+                  >
+                    <List size={13} />
+                    {lang === 'en' ? (isVertical ? 'To Horizontal' : 'To Vertical') : (isVertical ? '横並びに戻す' : '縦リストに変換')}
+                  </button>
+                  <div className={`grid gap-1 ${lang === 'en' ? 'grid-cols-2' : 'grid-cols-[0.82fr_1.18fr]'}`}>
+                    <button
+                      onClick={handleMergeDupes}
+                      className="h-7 px-1 text-[9.5px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
+                      title="Merge duplicate phrases"
+                    >
+                      {t('merge_dupes', lang)}
+                    </button>
+                    <button
+                      onClick={handleClearAllWeights}
+                      className="h-7 px-1 text-[9.5px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
+                      title="Clear all emphasis weights from text"
+                    >
+                      {t('clear_all_weights', lang)}
+                    </button>
+                  </div>
+                </>
               );
-            })()}
-            <div className={`grid gap-1 ${lang === 'en' ? 'grid-cols-2' : 'grid-cols-[0.82fr_1.18fr]'}`}>
-              <button
-                onClick={handleMergeDupes}
-                className="h-7 px-1 text-[9.5px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
-                title="Merge duplicate phrases"
-              >
-                {t('merge_dupes', lang)}
-              </button>
-              <button
-                onClick={handleClearAllWeights}
-                className="h-7 px-1 text-[9.5px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
-                title="Clear all emphasis weights from text"
-              >
-                {t('clear_all_weights', lang)}
-              </button>
-            </div>
-          </div>
+            } else if (sectionId === 'weight') {
+              sectionBody = (
+                <>
+                  {renderHeader(lang === 'en' ? 'WEIGHT' : '強調・倍率')}
+                  <div className="flex items-center justify-between gap-1 px-1.5 h-7 box-border bg-bg-input border border-border-main">
+                    <span className="text-[9.5px] font-mono text-text-dim font-bold whitespace-nowrap">{t('global_weight', lang)}</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => handleAdjustWeights(-0.1)}
+                        className="px-2 h-5 bg-bg-surface hover:bg-border-main text-[10px] font-mono font-bold tabular-nums border border-border-main text-text-main transition-colors whitespace-nowrap"
+                        title="Decrease weight by 0.1 (applies to selection or all)"
+                      >
+                        -0.1
+                      </button>
+                      <button
+                        onClick={() => handleAdjustWeights(0.1)}
+                        className="px-2 h-5 bg-bg-surface hover:bg-border-main text-[10px] font-mono font-bold tabular-nums border border-border-main text-text-main transition-colors whitespace-nowrap"
+                        title="Increase weight by 0.1 (applies to selection or all)"
+                      >
+                        +0.1
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      onClick={handleEmphasizeAdd}
+                      className="h-7 px-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
+                      title="Add Emphasis ()"
+                    >
+                      +( )
+                    </button>
+                    <button
+                      onClick={handleEmphasizeRemove}
+                      className="h-7 px-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
+                      title="Remove 1 Layer of Emphasis"
+                    >
+                      -( )
+                    </button>
+                    <button
+                      onClick={handleEmphasizeClear}
+                      className="h-7 px-1 text-[9.5px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
+                      title="Clear All Emphasis"
+                    >
+                      {t('emphasize_clear', lang)}
+                    </button>
+                  </div>
+                </>
+              );
+            } else if (sectionId === 'order') {
+              sectionBody = (
+                <>
+                  {renderHeader(lang === 'en' ? 'ORDER' : '順序移動')}
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      onClick={() => handleMoveSelection('start')}
+                      className="h-7 px-1.5 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+                      title={t('move_to_front_tooltip', lang)}
+                    >
+                      {t('move_to_front', lang)}
+                    </button>
+                    <button
+                      onClick={() => handleMoveSelection('end')}
+                      className="h-7 px-1.5 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+                      title={t('move_to_back_tooltip', lang)}
+                    >
+                      {t('move_to_back', lang)}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      onClick={() => handleMoveSelectionStep('left')}
+                      className="h-7 px-2 bg-bg-input hover:bg-bg-surface border border-border-main text-text-main transition-colors flex items-center justify-center"
+                      title={t('move_left', lang)}
+                    >
+                      <ChevronLeft size={14} />
+                    </button>
+                    <button
+                      onClick={() => handleMoveSelectionStep('right')}
+                      className="h-7 px-2 bg-bg-input hover:bg-bg-surface border border-border-main text-text-main transition-colors flex items-center justify-center"
+                      title={t('move_right', lang)}
+                    >
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+                </>
+              );
+            } else if (sectionId === 'text') {
+              const openUpward = sectionIndex >= toolRailOrder.length - 2;
+              sectionBody = (
+                <>
+                  {renderHeader(lang === 'en' ? 'TEXT' : 'テキスト加工')}
+                  <button
+                    onClick={handleCleanupChat}
+                    className="w-full h-7 px-2 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+                    title="Clean Chat Logs"
+                  >
+                    {t('cleanup_chat', lang) || 'CHAT CLEAN'}
+                  </button>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      onClick={handleUppercase}
+                      className="h-7 px-1.5 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+                    >
+                      {t('uppercase', lang)}
+                    </button>
+                    <button
+                      onClick={handleLowercase}
+                      className="h-7 px-1.5 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+                    >
+                      {t('lowercase', lang)}
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowFormatOptions(!showFormatOptions)}
+                      className={`w-full h-7 px-2 text-[10px] font-mono font-bold border border-border-main transition-colors flex items-center justify-center whitespace-nowrap ${
+                        showFormatOptions
+                          ? 'bg-bg-surface text-text-main'
+                          : 'bg-bg-input hover:bg-bg-surface text-text-main'
+                      }`}
+                    >
+                      {lang === 'en' ? 'Format...' : 'テキスト整理...'}
+                    </button>
+                    {showFormatOptions && (
+                      <div className={`absolute ${openUpward ? 'bottom-[calc(100%+4px)]' : 'top-[calc(100%+4px)]'} left-0 right-0 bg-bg-panel border border-border-main shadow-xl flex flex-col gap-1.5 p-1.5 z-[100]`}>
+                        <button
+                          type="button"
+                          onClick={handleFormatComma}
+                          className="w-full px-2 h-7 bg-bg-input hover:bg-bg-surface font-mono border border-border-main transition-colors flex items-center justify-center gap-2 text-text-main"
+                          title="Toggle periods and commas"
+                        >
+                          <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">.</span>
+                          <ArrowRightLeft className="w-3.5 h-3.5 text-text-dim opacity-80" />
+                          <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">,</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleFormatHyphen}
+                          className="w-full px-2 h-7 bg-bg-input hover:bg-bg-surface font-mono border border-border-main transition-colors flex items-center justify-center gap-2 text-text-main"
+                          title="Toggle periods and hyphens"
+                        >
+                          <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">.</span>
+                          <ArrowRightLeft className="w-3.5 h-3.5 text-text-dim opacity-80" />
+                          <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">-</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleStripPunctuation}
+                          className="w-full px-2 h-7 bg-bg-input hover:bg-bg-surface font-mono border border-border-main transition-colors flex items-center justify-center gap-2 text-text-main"
+                          title="Toggle punctuation and spaces"
+                        >
+                          <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">.,</span>
+                          <ArrowRightLeft className="w-3.5 h-3.5 text-text-dim opacity-80" />
+                          <span className="text-[10px] font-bold text-text-main leading-none">{lang === 'en' ? 'SPACE' : '空白'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              );
+            } else if (sectionId === 'divider') {
+              sectionBody = (
+                <>
+                  {renderHeader(lang === 'en' ? 'DIVIDER' : '区切り線')}
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleInsertDivider('────────────────────')}
+                      className="h-7 px-1 bg-bg-input hover:bg-bg-surface text-[9.5px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+                      title={lang === 'en' ? 'Insert solid divider line' : '実線の区切り線を挿入'}
+                    >
+                      {lang === 'en' ? '─ SOLID' : '─ 実線'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleInsertDivider('------------------------------------')}
+                      className="h-7 px-1 bg-bg-input hover:bg-bg-surface text-[9.5px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+                      title={lang === 'en' ? 'Insert dashed divider line' : '破線の区切り線を挿入'}
+                    >
+                      {lang === 'en' ? '--- DASH' : '--- 破線'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleInsertDivider('════════════════════')}
+                      className="h-7 px-1 bg-bg-input hover:bg-bg-surface text-[9.5px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
+                      title={lang === 'en' ? 'Insert double divider line' : '二重線の区切り線を挿入'}
+                    >
+                      {lang === 'en' ? '═ DOUBLE' : '═ 二重'}
+                    </button>
+                  </div>
+                </>
+              );
+            } else if (sectionId === 'display') {
+              sectionBody = (
+                <>
+                  {renderHeader(lang === 'en' ? 'DISPLAY' : '表示設定')}
+                  <div className="grid grid-cols-[38px_1fr_38px] gap-1 items-center">
+                    <button
+                      onClick={() => setEditorFontSize(s => Math.max(8, s - 1))}
+                      className="h-7 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors"
+                    >
+                      A-
+                    </button>
+                    <span className="h-7 flex items-center justify-center bg-bg-input border border-border-main/60 text-[12px] font-bold font-mono tabular-nums text-text-main">
+                      {editorFontSize}
+                    </span>
+                    <button
+                      onClick={() => setEditorFontSize(s => Math.min(24, s + 1))}
+                      className="h-7 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors"
+                    >
+                      A+
+                    </button>
+                  </div>
+                  <select
+                    value={editorFontWeight}
+                    onChange={e => setEditorFontWeight(e.target.value)}
+                    className="w-full h-7 px-2 border border-border-main text-[10px] font-mono font-bold outline-none cursor-pointer uppercase tracking-wider bg-bg-input hover:bg-bg-surface text-text-main transition-colors"
+                  >
+                    <option value="400">{t('font_normal', lang as Language)}</option>
+                    <option value="700">{t('font_bold', lang as Language)}</option>
+                  </select>
+                  <div className="flex flex-col gap-1 pt-0.5" title={lang === 'en' ? 'Line Height' : '行間'}>
+                    <div className="flex items-center justify-between text-[9.5px] font-mono font-bold">
+                      <span className="text-text-dim whitespace-nowrap">{lang === 'en' ? 'Line Height' : '行間'}</span>
+                      <span className="text-text-main tabular-nums">{editorLineHeight.toFixed(1)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="1.0"
+                      max="2.5"
+                      step="0.1"
+                      value={editorLineHeight}
+                      onChange={e => setEditorLineHeight(parseFloat(e.target.value))}
+                      className="w-full square-slider"
+                      title={`Line Height: ${editorLineHeight}`}
+                    />
+                  </div>
+                </>
+              );
+            }
 
-          {/* 2. Emphasis & Weight */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
-                {lang === 'en' ? 'WEIGHT' : '強調・倍率'}
-              </span>
-              <div className="flex-1 h-px bg-border-main/60" />
-            </div>
-            <div className="flex items-center justify-between gap-1 px-1.5 h-7 box-border bg-bg-input border border-border-main">
-              <span className="text-[9.5px] font-mono text-text-dim font-bold whitespace-nowrap">{t('global_weight', lang)}</span>
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={() => handleAdjustWeights(-0.1)}
-                  className="px-2 h-5 bg-bg-surface hover:bg-border-main text-[10px] font-mono font-bold tabular-nums border border-border-main text-text-main transition-colors whitespace-nowrap"
-                  title="Decrease weight by 0.1 (applies to selection or all)"
-                >
-                  -0.1
-                </button>
-                <button
-                  onClick={() => handleAdjustWeights(0.1)}
-                  className="px-2 h-5 bg-bg-surface hover:bg-border-main text-[10px] font-mono font-bold tabular-nums border border-border-main text-text-main transition-colors whitespace-nowrap"
-                  title="Increase weight by 0.1 (applies to selection or all)"
-                >
-                  +0.1
-                </button>
+            return (
+              <div
+                key={sectionId}
+                ref={(el) => {
+                  toolSectionRefs.current[sectionId] = el;
+                }}
+                onDragOver={(e) => {
+                  if (!draggedToolSection) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (draggedToolSection === sectionId) {
+                    if (toolSectionDropTarget !== null) setToolSectionDropTarget(null);
+                    return;
+                  }
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const position: 'before' | 'after' = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                  if (!toolSectionDropTarget || toolSectionDropTarget.id !== sectionId || toolSectionDropTarget.position !== position) {
+                    setToolSectionDropTarget({ id: sectionId, position });
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!draggedToolSection) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const position: 'before' | 'after' = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                  commitToolSectionMove(draggedToolSection, sectionId, position);
+                  setDraggedToolSection(null);
+                  setToolSectionDropTarget(null);
+                }}
+                className={`relative flex flex-col gap-1.5 transition-opacity ${isDragging ? 'opacity-40' : 'opacity-100'}`}
+              >
+                {isDropBefore && (
+                  <div className="pointer-events-none absolute -top-1.5 inset-x-0 h-0.5 bg-text-main z-20" />
+                )}
+                {sectionBody}
+                {isDropAfter && (
+                  <div className="pointer-events-none absolute -bottom-1.5 inset-x-0 h-0.5 bg-text-main z-20" />
+                )}
               </div>
-            </div>
-            <div className="grid grid-cols-3 gap-1">
-              <button
-                onClick={handleEmphasizeAdd}
-                className="h-7 px-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
-                title="Add Emphasis ()"
-              >
-                +( )
-              </button>
-              <button
-                onClick={handleEmphasizeRemove}
-                className="h-7 px-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
-                title="Remove 1 Layer of Emphasis"
-              >
-                -( )
-              </button>
-              <button
-                onClick={handleEmphasizeClear}
-                className="h-7 px-1 text-[9.5px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-surface text-text-main transition-colors whitespace-nowrap"
-                title="Clear All Emphasis"
-              >
-                {t('emphasize_clear', lang)}
-              </button>
-            </div>
-          </div>
-
-          {/* 3. Position / Order */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
-                {lang === 'en' ? 'ORDER' : '順序移動'}
-              </span>
-              <div className="flex-1 h-px bg-border-main/60" />
-            </div>
-            <div className="grid grid-cols-2 gap-1">
-              <button
-                onClick={() => handleMoveSelection('start')}
-                className="h-7 px-1.5 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
-                title={t('move_to_front_tooltip', lang)}
-              >
-                {t('move_to_front', lang)}
-              </button>
-              <button
-                onClick={() => handleMoveSelection('end')}
-                className="h-7 px-1.5 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
-                title={t('move_to_back_tooltip', lang)}
-              >
-                {t('move_to_back', lang)}
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-1">
-              <button
-                onClick={() => handleMoveSelectionStep('left')}
-                className="h-7 px-2 bg-bg-input hover:bg-bg-surface border border-border-main text-text-main transition-colors flex items-center justify-center"
-                title={t('move_left', lang)}
-              >
-                <ChevronLeft size={14} />
-              </button>
-              <button
-                onClick={() => handleMoveSelectionStep('right')}
-                className="h-7 px-2 bg-bg-input hover:bg-bg-surface border border-border-main text-text-main transition-colors flex items-center justify-center"
-                title={t('move_right', lang)}
-              >
-                <ChevronRight size={14} />
-              </button>
-            </div>
-          </div>
-
-          {/* 4. Text & Case */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
-                {lang === 'en' ? 'TEXT' : 'テキスト加工'}
-              </span>
-              <div className="flex-1 h-px bg-border-main/60" />
-            </div>
-            <button
-              onClick={handleCleanupChat}
-              className="w-full h-7 px-2 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
-              title="Clean Chat Logs"
-            >
-              {t('cleanup_chat', lang) || 'CHAT CLEAN'}
-            </button>
-            <div className="grid grid-cols-2 gap-1">
-              <button
-                onClick={handleUppercase}
-                className="h-7 px-1.5 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
-              >
-                {t('uppercase', lang)}
-              </button>
-              <button
-                onClick={handleLowercase}
-                className="h-7 px-1.5 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
-              >
-                {t('lowercase', lang)}
-              </button>
-            </div>
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowFormatOptions(!showFormatOptions)}
-                className={`w-full h-7 px-2 text-[10px] font-mono font-bold border border-border-main transition-colors flex items-center justify-center whitespace-nowrap ${
-                  showFormatOptions
-                    ? 'bg-bg-surface text-text-main'
-                    : 'bg-bg-input hover:bg-bg-surface text-text-main'
-                }`}
-              >
-                {lang === 'en' ? 'Format...' : 'テキスト整理...'}
-              </button>
-              {showFormatOptions && (
-                <div className="absolute top-[calc(100%+4px)] left-0 right-0 bg-bg-panel border border-border-main shadow-xl flex flex-col gap-1.5 p-1.5 z-[100]">
-                  <button
-                    type="button"
-                    onClick={handleFormatComma}
-                    className="w-full px-2 h-7 bg-bg-input hover:bg-bg-surface font-mono border border-border-main transition-colors flex items-center justify-center gap-2 text-text-main"
-                    title="Toggle periods and commas"
-                  >
-                    <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">.</span>
-                    <ArrowRightLeft className="w-3.5 h-3.5 text-text-dim opacity-80" />
-                    <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">,</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleFormatHyphen}
-                    className="w-full px-2 h-7 bg-bg-input hover:bg-bg-surface font-mono border border-border-main transition-colors flex items-center justify-center gap-2 text-text-main"
-                    title="Toggle periods and hyphens"
-                  >
-                    <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">.</span>
-                    <ArrowRightLeft className="w-3.5 h-3.5 text-text-dim opacity-80" />
-                    <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">-</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleStripPunctuation}
-                    className="w-full px-2 h-7 bg-bg-input hover:bg-bg-surface font-mono border border-border-main transition-colors flex items-center justify-center gap-2 text-text-main"
-                    title="Toggle punctuation and spaces"
-                  >
-                    <span className="text-[12px] font-bold bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-text-main">.,</span>
-                    <ArrowRightLeft className="w-3.5 h-3.5 text-text-dim opacity-80" />
-                    <span className="text-[10px] font-bold text-text-main leading-none">{lang === 'en' ? 'SPACE' : '空白'}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* 5. Divider Lines */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
-                {lang === 'en' ? 'DIVIDER' : '区切り線'}
-              </span>
-              <div className="flex-1 h-px bg-border-main/60" />
-            </div>
-            <div className="grid grid-cols-3 gap-1">
-              <button
-                type="button"
-                onClick={() => handleInsertDivider('────────────────────')}
-                className="h-7 px-1 bg-bg-input hover:bg-bg-surface text-[9.5px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
-                title={lang === 'en' ? 'Insert solid divider line' : '実線の区切り線を挿入'}
-              >
-                {lang === 'en' ? '─ SOLID' : '─ 実線'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleInsertDivider('------------------------------------')}
-                className="h-7 px-1 bg-bg-input hover:bg-bg-surface text-[9.5px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
-                title={lang === 'en' ? 'Insert dashed divider line' : '破線の区切り線を挿入'}
-              >
-                {lang === 'en' ? '--- DASH' : '--- 破線'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleInsertDivider('════════════════════')}
-                className="h-7 px-1 bg-bg-input hover:bg-bg-surface text-[9.5px] font-mono font-bold border border-border-main text-text-main transition-colors whitespace-nowrap"
-                title={lang === 'en' ? 'Insert double divider line' : '二重線の区切り線を挿入'}
-              >
-                {lang === 'en' ? '═ DOUBLE' : '═ 二重'}
-              </button>
-            </div>
-          </div>
-
-          {/* 6. Typography / Display */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[9px] font-mono font-bold text-text-dim tracking-wider whitespace-nowrap">
-                {lang === 'en' ? 'DISPLAY' : '表示設定'}
-              </span>
-              <div className="flex-1 h-px bg-border-main/60" />
-            </div>
-            <div className="grid grid-cols-[38px_1fr_38px] gap-1 items-center">
-              <button
-                onClick={() => setEditorFontSize(s => Math.max(8, s - 1))}
-                className="h-7 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors"
-              >
-                A-
-              </button>
-              <span className="h-7 flex items-center justify-center bg-bg-input border border-border-main/60 text-[12px] font-bold font-mono tabular-nums text-text-main">
-                {editorFontSize}
-              </span>
-              <button
-                onClick={() => setEditorFontSize(s => Math.min(24, s + 1))}
-                className="h-7 bg-bg-input hover:bg-bg-surface text-[10px] font-mono font-bold border border-border-main text-text-main transition-colors"
-              >
-                A+
-              </button>
-            </div>
-            <select
-              value={editorFontWeight}
-              onChange={e => setEditorFontWeight(e.target.value)}
-              className="w-full h-7 px-2 border border-border-main text-[10px] font-mono font-bold outline-none cursor-pointer uppercase tracking-wider bg-bg-input hover:bg-bg-surface text-text-main transition-colors"
-            >
-              <option value="400">{t('font_normal', lang as Language)}</option>
-              <option value="700">{t('font_bold', lang as Language)}</option>
-            </select>
-            <div className="flex flex-col gap-1 pt-0.5" title={lang === 'en' ? 'Line Height' : '行間'}>
-              <div className="flex items-center justify-between text-[9.5px] font-mono font-bold">
-                <span className="text-text-dim whitespace-nowrap">{lang === 'en' ? 'Line Height' : '行間'}</span>
-                <span className="text-text-main tabular-nums">{editorLineHeight.toFixed(1)}</span>
-              </div>
-              <input
-                type="range"
-                min="1.0"
-                max="2.5"
-                step="0.1"
-                value={editorLineHeight}
-                onChange={e => setEditorLineHeight(parseFloat(e.target.value))}
-                className="w-full square-slider"
-                title={`Line Height: ${editorLineHeight}`}
-              />
-            </div>
-          </div>
+            );
+          })}
         </aside>
       </div>
         
