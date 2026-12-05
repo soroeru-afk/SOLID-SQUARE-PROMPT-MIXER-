@@ -73,14 +73,19 @@ interface PreviewColumnProps {
 
 type ToolRailSectionId = 'actions' | 'format' | 'weight' | 'order' | 'text' | 'divider' | 'display';
 
+const PREVIOUS_DEFAULT_TOOL_RAIL_ORDERS: ToolRailSectionId[][] = [
+  ['actions', 'format', 'weight', 'order', 'text', 'divider', 'display'],
+  ['format', 'weight', 'order', 'text', 'divider', 'display', 'actions'],
+];
+
 const DEFAULT_TOOL_RAIL_ORDER: ToolRailSectionId[] = [
-  'actions',
   'format',
   'weight',
-  'order',
   'text',
   'divider',
+  'order',
   'display',
+  'actions',
 ];
 
 const TOOL_RAIL_ORDER_STORAGE_KEY = 'editor_tool_rail_order';
@@ -141,7 +146,12 @@ export const PreviewColumn: React.FC<PreviewColumnProps> = ({
           const validSet = new Set<ToolRailSectionId>(DEFAULT_TOOL_RAIL_ORDER);
           const filtered = parsed.filter((id): id is ToolRailSectionId => validSet.has(id));
           const missing = DEFAULT_TOOL_RAIL_ORDER.filter(id => !filtered.includes(id));
-          return [...filtered, ...missing];
+          const merged = [...filtered, ...missing];
+          const mergedJson = JSON.stringify(merged);
+          if (PREVIOUS_DEFAULT_TOOL_RAIL_ORDERS.some(prev => JSON.stringify(prev) === mergedJson)) {
+            return DEFAULT_TOOL_RAIL_ORDER;
+          }
+          return merged;
         }
       }
     } catch {
