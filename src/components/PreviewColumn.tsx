@@ -8,6 +8,7 @@ import { SaveMemoModal } from './SaveMemoModal';
 import { ConfirmModal } from './ConfirmModal';
 import { extractMetadataFromImage } from '../utils/imageMetadata';
 import { calculateCursorPos } from '../utils/cursorUtils';
+import { safeStorage } from '../utils/safeStorage';
 
 
 interface PreviewColumnProps {
@@ -139,7 +140,7 @@ export const PreviewColumn: React.FC<PreviewColumnProps> = ({
 
   const [toolRailOrder, setToolRailOrder] = useState<ToolRailSectionId[]>(() => {
     try {
-      const saved = localStorage.getItem(TOOL_RAIL_ORDER_STORAGE_KEY);
+      const saved = safeStorage.getItem(TOOL_RAIL_ORDER_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
@@ -165,7 +166,7 @@ export const PreviewColumn: React.FC<PreviewColumnProps> = ({
 
   useEffect(() => {
     try {
-      localStorage.setItem(TOOL_RAIL_ORDER_STORAGE_KEY, JSON.stringify(toolRailOrder));
+      safeStorage.setItem(TOOL_RAIL_ORDER_STORAGE_KEY, JSON.stringify(toolRailOrder));
     } catch {
       // ignore storage errors
     }
@@ -1414,30 +1415,30 @@ export const PreviewColumn: React.FC<PreviewColumnProps> = ({
   };
 
   const [editorFontSize, setEditorFontSize] = useState(() => {
-    const saved = localStorage.getItem('editorFontSize');
+    const saved = safeStorage.getItem('editorFontSize');
     return saved ? parseInt(saved, 10) : 14;
   });
 
   const [editorLineHeight, setEditorLineHeight] = useState(() => {
-    const saved = localStorage.getItem('editorLineHeight');
+    const saved = safeStorage.getItem('editorLineHeight');
     return saved ? parseFloat(saved) : 1.625;
   });
   
 
   useEffect(() => {
-    localStorage.setItem('editorFontSize', editorFontSize.toString());
+    safeStorage.setItem('editorFontSize', editorFontSize.toString());
   }, [editorFontSize]);
 
   useEffect(() => {
-    localStorage.setItem('editorLineHeight', editorLineHeight.toString());
+    safeStorage.setItem('editorLineHeight', editorLineHeight.toString());
   }, [editorLineHeight]);
 
   const [editorFontWeight, setEditorFontWeight] = useState(() => {
-    return localStorage.getItem('editorFontWeight') || '400';
+    return safeStorage.getItem('editorFontWeight') || '400';
   });
 
   useEffect(() => {
-    localStorage.setItem('editorFontWeight', editorFontWeight);
+    safeStorage.setItem('editorFontWeight', editorFontWeight);
   }, [editorFontWeight]);
 
 

@@ -11,6 +11,7 @@ import { DuplicateSearchModal } from './DuplicateSearchModal';
 import { Search, Combine, MoreHorizontal } from 'lucide-react';
 import { AutoResizeTextarea } from './AutoResizeTextarea';
 import { getOrderedCategories, getSectionDisplayName } from '../utils/categoryUtils';
+import { safeStorage } from '../utils/safeStorage';
 
 interface VariationColumnProps {
   parts: VariationPart[];
@@ -85,7 +86,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   const [confirmAction, setConfirmAction] = useState<{message: string, action: () => void} | null>(null);
 
   const [sectionOrder, setSectionOrder] = useState<number[]>(() => {
-    const saved = localStorage.getItem('variation_section_order');
+    const saved = safeStorage.getItem('variation_section_order');
     let parsed = saved ? JSON.parse(saved) : [1, 2, 3, 4, 5];
     if (!parsed.includes(5)) parsed.push(5);
     return parsed;
@@ -190,7 +191,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
         const next = [...prev];
         const [moved] = next.splice(fromIdx, 1);
         next.splice(toIdx, 0, moved);
-        localStorage.setItem('variation_section_order', JSON.stringify(next));
+        safeStorage.setItem('variation_section_order', JSON.stringify(next));
         window.dispatchEvent(new Event('variation_section_order_updated'));
         return next;
       });
@@ -310,16 +311,16 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   const [collapseId, setCollapseId] = useState(0);
 
   const [collapsedSections, setCollapsedSections] = useState<Record<number, boolean>>(() => {
-    const saved = localStorage.getItem('variation_collapsed_sections');
+    const saved = safeStorage.getItem('variation_collapsed_sections');
     return saved ? JSON.parse(saved) : {};
   });
 
   useEffect(() => {
-    localStorage.setItem('variation_collapsed_sections', JSON.stringify(collapsedSections));
+    safeStorage.setItem('variation_collapsed_sections', JSON.stringify(collapsedSections));
   }, [collapsedSections]);
 
   const [expandLevel, setExpandLevel] = useState<number>(() => {
-    const saved = localStorage.getItem('variation_collapsed_sections');
+    const saved = safeStorage.getItem('variation_collapsed_sections');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -392,7 +393,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   
   useEffect(() => {
     const handleImport = () => {
-      const saved = localStorage.getItem('variation_section_order');
+      const saved = safeStorage.getItem('variation_section_order');
       if (saved) {
         try { 
           let parsed = JSON.parse(saved); 
@@ -415,7 +416,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
       } else if (direction === 'down' && idx < prev.length - 1) {
         [next[idx+1], next[idx]] = [next[idx], next[idx+1]];
       }
-      localStorage.setItem('variation_section_order', JSON.stringify(next));
+      safeStorage.setItem('variation_section_order', JSON.stringify(next));
       window.dispatchEvent(new Event('variation_section_order_updated'));
       return next;
     });

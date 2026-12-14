@@ -4,6 +4,7 @@ import { ConfirmModal } from './ConfirmModal';
 import { Language, t } from '../i18n';
 import { VariationPart } from '../types';
 import { AutoResizeTextarea } from './AutoResizeTextarea';
+import { safeStorage } from '../utils/safeStorage';
 
 type PresetItem = { label: string; value: string };
 type Presets = Record<string, PresetItem[]>;
@@ -270,7 +271,7 @@ export const AttributeMixer: React.FC<AttributeMixerProps> = ({ onApply, onInser
   
   const [categories, setCategories] = useState<CategoryDef[]>(() => {
     let finalCats = [...DEFAULT_CATEGORIES];
-    const saved = localStorage.getItem('attribute_mixer_categories_v2') || localStorage.getItem('attribute_mixer_categories_v1') || localStorage.getItem('attribute_mixer_categories');
+    const saved = safeStorage.getItem('attribute_mixer_categories_v2') || safeStorage.getItem('attribute_mixer_categories_v1') || safeStorage.getItem('attribute_mixer_categories');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -298,14 +299,14 @@ export const AttributeMixer: React.FC<AttributeMixerProps> = ({ onApply, onInser
     return finalCats;
   });
   useEffect(() => {
-    localStorage.setItem('attribute_mixer_categories_v2', JSON.stringify(categories));
-    localStorage.setItem('attribute_mixer_categories_updated_at', String(Date.now()));
+    safeStorage.setItem('attribute_mixer_categories_v2', JSON.stringify(categories));
+    safeStorage.setItem('attribute_mixer_categories_updated_at', String(Date.now()));
     window.dispatchEvent(new Event('mixer_categories_updated'));
   }, [categories]);
 
   const [presets, setPresets] = useState<Presets>(() => {
     let finalPresets = { ...DEFAULT_PRESETS };
-    const saved = localStorage.getItem('attribute_mixer_custom_presets_v7') || localStorage.getItem('attribute_mixer_custom_presets_v6') || localStorage.getItem('attribute_mixer_custom_presets_v5') || localStorage.getItem('attribute_mixer_custom_presets_v4') || localStorage.getItem('attribute_mixer_custom_presets_v3') || localStorage.getItem('attribute_mixer_custom_presets_v2') || localStorage.getItem('attribute_mixer_custom_presets_v1') || localStorage.getItem('attribute_mixer_custom_presets');
+    const saved = safeStorage.getItem('attribute_mixer_custom_presets_v7') || safeStorage.getItem('attribute_mixer_custom_presets_v6') || safeStorage.getItem('attribute_mixer_custom_presets_v5') || safeStorage.getItem('attribute_mixer_custom_presets_v4') || safeStorage.getItem('attribute_mixer_custom_presets_v3') || safeStorage.getItem('attribute_mixer_custom_presets_v2') || safeStorage.getItem('attribute_mixer_custom_presets_v1') || safeStorage.getItem('attribute_mixer_custom_presets');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -315,8 +316,8 @@ export const AttributeMixer: React.FC<AttributeMixerProps> = ({ onApply, onInser
     return finalPresets;
   });
   useEffect(() => {
-    localStorage.setItem('attribute_mixer_custom_presets_v7', JSON.stringify(presets));
-    localStorage.setItem('attribute_mixer_presets_updated_at', String(Date.now()));
+    safeStorage.setItem('attribute_mixer_custom_presets_v7', JSON.stringify(presets));
+    safeStorage.setItem('attribute_mixer_presets_updated_at', String(Date.now()));
   }, [presets]);
 
   const [combinations, setCombinations] = useState<Combination[]>(() => {
@@ -324,7 +325,7 @@ export const AttributeMixer: React.FC<AttributeMixerProps> = ({ onApply, onInser
     const keys = ['attribute_mixer_combinations_v1', 'attribute_mixer_combinations'];
     for (const k of keys) {
       try {
-        const saved = localStorage.getItem(k);
+        const saved = safeStorage.getItem(k);
         if (saved) {
           const parsed = JSON.parse(saved);
           const map = new Map();
@@ -338,12 +339,12 @@ export const AttributeMixer: React.FC<AttributeMixerProps> = ({ onApply, onInser
     return finalCombos;
   });
   useEffect(() => {
-    localStorage.setItem('attribute_mixer_combinations_v1', JSON.stringify(combinations));
-    localStorage.setItem('attribute_mixer_combos_updated_at', String(Date.now()));
+    safeStorage.setItem('attribute_mixer_combinations_v1', JSON.stringify(combinations));
+    safeStorage.setItem('attribute_mixer_combos_updated_at', String(Date.now()));
   }, [combinations]);
 
   const [selections, setSelections] = useState<Record<string, number | number[]>>(() => {
-    const saved = localStorage.getItem('attribute_mixer_selections_v1');
+    const saved = safeStorage.getItem('attribute_mixer_selections_v1');
     if (saved) {
       try {
         return JSON.parse(saved);
@@ -352,13 +353,13 @@ export const AttributeMixer: React.FC<AttributeMixerProps> = ({ onApply, onInser
     return Object.fromEntries(DEFAULT_CATEGORIES.map(c => [c.id, 0]));
   });
   useEffect(() => {
-    localStorage.setItem('attribute_mixer_selections_v1', JSON.stringify(selections));
+    safeStorage.setItem('attribute_mixer_selections_v1', JSON.stringify(selections));
   }, [selections]);
 
   useEffect(() => {
     const handleImported = () => {
       
-      const savedPresets = localStorage.getItem('attribute_mixer_custom_presets_v7') || localStorage.getItem('attribute_mixer_custom_presets_v6') || localStorage.getItem('attribute_mixer_custom_presets_v5') || localStorage.getItem('attribute_mixer_custom_presets_v4') || localStorage.getItem('attribute_mixer_custom_presets_v3') || localStorage.getItem('attribute_mixer_custom_presets_v2') || localStorage.getItem('attribute_mixer_custom_presets_v1') || localStorage.getItem('attribute_mixer_custom_presets');
+      const savedPresets = safeStorage.getItem('attribute_mixer_custom_presets_v7') || safeStorage.getItem('attribute_mixer_custom_presets_v6') || safeStorage.getItem('attribute_mixer_custom_presets_v5') || safeStorage.getItem('attribute_mixer_custom_presets_v4') || safeStorage.getItem('attribute_mixer_custom_presets_v3') || safeStorage.getItem('attribute_mixer_custom_presets_v2') || safeStorage.getItem('attribute_mixer_custom_presets_v1') || safeStorage.getItem('attribute_mixer_custom_presets');
       if (savedPresets) {
         try {
           const parsed = JSON.parse(savedPresets);
@@ -372,13 +373,13 @@ export const AttributeMixer: React.FC<AttributeMixerProps> = ({ onApply, onInser
           setPresets(result);
         } catch (e) {}
       }
-      const savedCombos = localStorage.getItem('attribute_mixer_combinations_v1');
+      const savedCombos = safeStorage.getItem('attribute_mixer_combinations_v1');
       if (savedCombos) {
         try {
           setCombinations(JSON.parse(savedCombos));
         } catch (e) {}
       }
-      const savedCats = localStorage.getItem('attribute_mixer_categories_v2') || localStorage.getItem('attribute_mixer_categories_v1') || localStorage.getItem('attribute_mixer_categories');
+      const savedCats = safeStorage.getItem('attribute_mixer_categories_v2') || safeStorage.getItem('attribute_mixer_categories_v1') || safeStorage.getItem('attribute_mixer_categories');
       if (savedCats) {
         try {
           const parsed = JSON.parse(savedCats);
@@ -1205,20 +1206,20 @@ const deleteCheckedItems = () => {
       setCombinations([]);
       setSelections(Object.fromEntries(DEFAULT_CATEGORIES.map(c => [c.id, 0])));
       setNegativePrompt('');
-      localStorage.removeItem('attribute_mixer_categories_v2');
-      localStorage.removeItem('attribute_mixer_categories_v1');
-      localStorage.removeItem('attribute_mixer_categories');
-      localStorage.removeItem('attribute_mixer_custom_presets_v7');
-      localStorage.removeItem('attribute_mixer_custom_presets_v6');
-      localStorage.removeItem('attribute_mixer_custom_presets_v5');
-      localStorage.removeItem('attribute_mixer_custom_presets_v4');
-      localStorage.removeItem('attribute_mixer_custom_presets_v3');
-      localStorage.removeItem('attribute_mixer_custom_presets_v2');
-      localStorage.removeItem('attribute_mixer_custom_presets_v1');
-      localStorage.removeItem('attribute_mixer_custom_presets');
-      localStorage.removeItem('attribute_mixer_combinations_v1');
-      localStorage.removeItem('attribute_mixer_combinations');
-      localStorage.removeItem('attribute_mixer_selections_v1');
+      safeStorage.removeItem('attribute_mixer_categories_v2');
+      safeStorage.removeItem('attribute_mixer_categories_v1');
+      safeStorage.removeItem('attribute_mixer_categories');
+      safeStorage.removeItem('attribute_mixer_custom_presets_v7');
+      safeStorage.removeItem('attribute_mixer_custom_presets_v6');
+      safeStorage.removeItem('attribute_mixer_custom_presets_v5');
+      safeStorage.removeItem('attribute_mixer_custom_presets_v4');
+      safeStorage.removeItem('attribute_mixer_custom_presets_v3');
+      safeStorage.removeItem('attribute_mixer_custom_presets_v2');
+      safeStorage.removeItem('attribute_mixer_custom_presets_v1');
+      safeStorage.removeItem('attribute_mixer_custom_presets');
+      safeStorage.removeItem('attribute_mixer_combinations_v1');
+      safeStorage.removeItem('attribute_mixer_combinations');
+      safeStorage.removeItem('attribute_mixer_selections_v1');
       setSaveSuccessMessage(lang === 'en' ? 'Initialized' : '初期化しました');
       setTimeout(() => setSaveSuccessMessage(null), 3000);
   };

@@ -24,6 +24,7 @@ const THEME_CYCLE: ThemeName[] = ['navy', 'dark', 'black', 'pink', 'light', 'mon
 import { getOrderedCategories } from './utils/categoryUtils';
 import { detectExternalToolImport, isExternalToolFilename } from './utils/importGuard';
 import { DEFAULT_CATEGORIES, CategoryDef } from './components/AttributeMixer';
+import { safeStorage } from './utils/safeStorage';
 
 const STORAGE_KEY = 'prompt_console_data';
 
@@ -39,12 +40,12 @@ const mergeMixerData = (parsed: any, isAutoLoad: boolean = false) => {
 
   // Categories
   if (mixerCategories) {
-    const localUpdated = Number(localStorage.getItem('attribute_mixer_categories_updated_at') || 0);
+    const localUpdated = Number(safeStorage.getItem('attribute_mixer_categories_updated_at') || 0);
     if (!isAutoLoad || localUpdated <= fileTime) {
       const incomingCats = typeof mixerCategories === 'string' ? JSON.parse(mixerCategories) : mixerCategories;
       
       // Get existing
-      const existingCatsStr = localStorage.getItem('attribute_mixer_categories_v2') || localStorage.getItem('attribute_mixer_categories_v1') || localStorage.getItem('attribute_mixer_categories');
+      const existingCatsStr = safeStorage.getItem('attribute_mixer_categories_v2') || safeStorage.getItem('attribute_mixer_categories_v1') || safeStorage.getItem('attribute_mixer_categories');
       let existingCats = [];
       if (existingCatsStr) {
         try { existingCats = JSON.parse(existingCatsStr); } catch(e) {}
@@ -63,19 +64,17 @@ const mergeMixerData = (parsed: any, isAutoLoad: boolean = false) => {
       }
       
       const catData = JSON.stringify(mergedCats);
-      localStorage.setItem('attribute_mixer_categories_v2', catData);
-      localStorage.setItem('attribute_mixer_categories_v1', catData);
-      localStorage.setItem('attribute_mixer_categories', catData);
+      safeStorage.setItem('attribute_mixer_categories_v2', catData);
     }
   }
   
   // Presets
   if (mixerPresets) {
-    const localUpdated = Number(localStorage.getItem('attribute_mixer_presets_updated_at') || 0);
+    const localUpdated = Number(safeStorage.getItem('attribute_mixer_presets_updated_at') || 0);
     if (!isAutoLoad || localUpdated <= fileTime) {
       const incomingPresets = typeof mixerPresets === 'string' ? JSON.parse(mixerPresets) : mixerPresets;
       
-      const existingPresetsStr = localStorage.getItem('attribute_mixer_custom_presets_v7') || localStorage.getItem('attribute_mixer_custom_presets_v6') || localStorage.getItem('attribute_mixer_custom_presets_v5') || localStorage.getItem('attribute_mixer_custom_presets_v4') || localStorage.getItem('attribute_mixer_custom_presets_v3') || localStorage.getItem('attribute_mixer_custom_presets_v2') || localStorage.getItem('attribute_mixer_custom_presets_v1') || localStorage.getItem('attribute_mixer_custom_presets');
+      const existingPresetsStr = safeStorage.getItem('attribute_mixer_custom_presets_v7') || safeStorage.getItem('attribute_mixer_custom_presets_v6') || safeStorage.getItem('attribute_mixer_custom_presets_v5') || safeStorage.getItem('attribute_mixer_custom_presets_v4') || safeStorage.getItem('attribute_mixer_custom_presets_v3') || safeStorage.getItem('attribute_mixer_custom_presets_v2') || safeStorage.getItem('attribute_mixer_custom_presets_v1') || safeStorage.getItem('attribute_mixer_custom_presets');
       let existingPresets: any = {};
       if (existingPresetsStr) {
         try { existingPresets = JSON.parse(existingPresetsStr); } catch(e) {}
@@ -94,24 +93,17 @@ const mergeMixerData = (parsed: any, isAutoLoad: boolean = false) => {
         }
       }
       const presetData = JSON.stringify(mergedPresets);
-      localStorage.setItem('attribute_mixer_custom_presets_v7', presetData);
-      localStorage.setItem('attribute_mixer_custom_presets_v6', presetData);
-      localStorage.setItem('attribute_mixer_custom_presets_v5', presetData);
-      localStorage.setItem('attribute_mixer_custom_presets_v4', presetData);
-      localStorage.setItem('attribute_mixer_custom_presets_v3', presetData);
-      localStorage.setItem('attribute_mixer_custom_presets_v2', presetData);
-      localStorage.setItem('attribute_mixer_custom_presets_v1', presetData);
-      localStorage.setItem('attribute_mixer_custom_presets', presetData);
+      safeStorage.setItem('attribute_mixer_custom_presets_v7', presetData);
     }
   }
 
   // Combos
   if (mixerCombos) {
-    const localUpdated = Number(localStorage.getItem('attribute_mixer_combos_updated_at') || 0);
+    const localUpdated = Number(safeStorage.getItem('attribute_mixer_combos_updated_at') || 0);
     if (!isAutoLoad || localUpdated <= fileTime) {
       const incomingCombos = typeof mixerCombos === 'string' ? JSON.parse(mixerCombos) : mixerCombos;
       
-      const existingCombosStr = localStorage.getItem('attribute_mixer_combinations_v1') || localStorage.getItem('attribute_mixer_combinations');
+      const existingCombosStr = safeStorage.getItem('attribute_mixer_combinations_v1') || safeStorage.getItem('attribute_mixer_combinations');
       let existingCombos = [];
       if (existingCombosStr) {
         try { existingCombos = JSON.parse(existingCombosStr); } catch(e) {}
@@ -128,18 +120,17 @@ const mergeMixerData = (parsed: any, isAutoLoad: boolean = false) => {
         }
       }
       const comboData = JSON.stringify(mergedCombos);
-      localStorage.setItem('attribute_mixer_combinations_v1', comboData);
-      localStorage.setItem('attribute_mixer_combinations', comboData);
+      safeStorage.setItem('attribute_mixer_combinations_v1', comboData);
     }
   }
   
   if (tabsData && !isAutoLoad) {
     const incomingTabs = typeof tabsData === 'string' ? JSON.parse(tabsData) : tabsData;
-    localStorage.setItem('ui_editor_tabs', JSON.stringify(incomingTabs));
+    safeStorage.setItem('ui_editor_tabs', JSON.stringify(incomingTabs));
   }
   if (sectionOrder) {
     const incomingOrder = typeof sectionOrder === 'string' ? JSON.parse(sectionOrder) : sectionOrder;
-    localStorage.setItem('variation_section_order', JSON.stringify(incomingOrder));
+    safeStorage.setItem('variation_section_order', JSON.stringify(incomingOrder));
   }
   window.dispatchEvent(new Event('attributeMixerDataImported'));
   window.dispatchEvent(new Event('mixer_presets_updated'));
@@ -148,10 +139,10 @@ const mergeMixerData = (parsed: any, isAutoLoad: boolean = false) => {
 
 export default function App() {
   const [lang, setLang] = useState<Language>(() => {
-    return (localStorage.getItem('ui_lang') as Language) || 'ja';
+    return (safeStorage.getItem('ui_lang') as Language) || 'ja';
   });
   const [theme, setTheme] = useState<ThemeName>(() => {
-    const saved = localStorage.getItem('ui_theme');
+    const saved = safeStorage.getItem('ui_theme');
     if (saved === 'paper') return 'peper';
     return (saved as ThemeName) || 'light';
   });
@@ -180,17 +171,17 @@ export default function App() {
     });
   };
   const [paperMode, setPaperMode] = useState<boolean>(() => {
-    return localStorage.getItem('ui_paper_mode') === 'true';
+    return safeStorage.getItem('ui_paper_mode') === 'true';
   });
   const [activeMasterTab, setActiveMasterTab] = useState<'master' | 'negative'>(() => {
-    return (localStorage.getItem('ui_active_master_tab') as any) || 'master';
+    return (safeStorage.getItem('ui_active_master_tab') as any) || 'master';
   });
   const [activeVariationTab, setActiveVariationTab] = useState<'parts' | 'mixer'>(() => {
-    return (localStorage.getItem('ui_active_variation_tab') as any) || 'parts';
+    return (safeStorage.getItem('ui_active_variation_tab') as any) || 'parts';
   });
   const [selectedMemoId, setSelectedMemoId] = useState<string | null>(null);
   const [data, setData] = useState<AppData>(() => {
-    const saved = localStorage.getItem('prompt_console_data');
+    const saved = safeStorage.getItem('prompt_console_data');
     if (saved) {
       try {
         const parsed = JSON.parse(saved) as AppData;
@@ -225,31 +216,31 @@ export default function App() {
   };
 
   const [autoOptimize, setAutoOptimize] = useState<boolean>(() => {
-    const saved = localStorage.getItem('auto_optimize');
+    const saved = safeStorage.getItem('auto_optimize');
     return saved !== null ? saved === 'true' : true;
   });
 
   useEffect(() => {
-    localStorage.setItem('auto_optimize', String(autoOptimize));
+    safeStorage.setItem('auto_optimize', String(autoOptimize));
   }, [autoOptimize]);
 
   useEffect(() => {
-    localStorage.setItem('ui_lang', lang);
+    safeStorage.setItem('ui_lang', lang);
   }, [lang]);
 
   useEffect(() => {
-    localStorage.setItem('ui_theme', theme);
+    safeStorage.setItem('ui_theme', theme);
   }, [theme]);
 
   useEffect(() => {
-    localStorage.setItem('ui_paper_mode', String(paperMode));
+    safeStorage.setItem('ui_paper_mode', String(paperMode));
   }, [paperMode]);
 
   useEffect(() => {
-    localStorage.setItem('ui_active_master_tab', activeMasterTab);
+    safeStorage.setItem('ui_active_master_tab', activeMasterTab);
   }, [activeMasterTab]);
   useEffect(() => {
-    localStorage.setItem('ui_active_variation_tab', activeVariationTab);
+    safeStorage.setItem('ui_active_variation_tab', activeVariationTab);
   }, [activeVariationTab]);
 
   const [savePartFromMasterData, setSavePartFromMasterData] = useState<{name?: string, content?: string, items?: {name: string, content: string}[]} | null>(null);
@@ -264,7 +255,7 @@ export default function App() {
   const [mixerCategories, setMixerCategories] = useState<{id: string, label: string}[]>([]);
   useEffect(() => {
     const loadCats = () => {
-      const saved = localStorage.getItem('attribute_mixer_categories_v2') || localStorage.getItem('attribute_mixer_categories_v1') || localStorage.getItem('attribute_mixer_categories');
+      const saved = safeStorage.getItem('attribute_mixer_categories_v2') || safeStorage.getItem('attribute_mixer_categories_v1') || safeStorage.getItem('attribute_mixer_categories');
       let baseCats: CategoryDef[] = [...DEFAULT_CATEGORIES];
       if (saved) {
         try { 
@@ -328,14 +319,14 @@ export default function App() {
   }, [theme]);
 
   const [selectedMasterId, setSelectedMasterId] = useState<string | null>(() => {
-    return localStorage.getItem('ui_selected_master_id');
+    return safeStorage.getItem('ui_selected_master_id');
   });
   const [selectedNegativeId, setSelectedNegativeId] = useState<string | null>(() => {
-    return localStorage.getItem('ui_selected_negative_id');
+    return safeStorage.getItem('ui_selected_negative_id');
   });
   const [activePartId, setActivePartId] = useState<string | null>(null);
   const [tabs, setTabs] = useState<{id: string, name: string, pos: string, neg: string, isMemo?: boolean}[]>(() => {
-    const saved = localStorage.getItem('ui_editor_tabs');
+    const saved = safeStorage.getItem('ui_editor_tabs');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -352,13 +343,13 @@ export default function App() {
     return [{
       id: 'tab-1',
       name: 'TAB 01',
-      pos: localStorage.getItem('ui_editor_text') || '',
-      neg: localStorage.getItem('ui_negative_editor_text') || ''
+      pos: safeStorage.getItem('ui_editor_text') || '',
+      neg: safeStorage.getItem('ui_negative_editor_text') || ''
     }];
   });
 
   const [activeTabId, setActiveTabId] = useState<string>(() => {
-    return localStorage.getItem('ui_active_tab_id') || 'tab-1';
+    return safeStorage.getItem('ui_active_tab_id') || 'tab-1';
   });
 
   const activeTab = useMemo(() => tabs.find(t => t.id === activeTabId) || tabs[0], [tabs, activeTabId]);
@@ -366,11 +357,11 @@ export default function App() {
   const negativeEditorText = activeTab.neg;
 
   useEffect(() => {
-    localStorage.setItem('ui_editor_tabs', JSON.stringify(tabs));
+    safeStorage.setItem('ui_editor_tabs', JSON.stringify(tabs));
   }, [tabs]);
 
   useEffect(() => {
-    localStorage.setItem('ui_active_tab_id', activeTabId);
+    safeStorage.setItem('ui_active_tab_id', activeTabId);
   }, [activeTabId]);
 
   const setEditorText = useCallback((updater: string | ((prev: string) => string)) => {
@@ -393,7 +384,7 @@ export default function App() {
     }));
   }, [activeTabId]);
   const [activeEditor, setActiveEditor] = useState<'positive' | 'negative' | 'find' | 'replace'>(() => {
-    return (localStorage.getItem('ui_active_editor') as any) || 'positive';
+    return (safeStorage.getItem('ui_active_editor') as any) || 'positive';
   });
   const [findText, setFindText] = useState('');
   const [replaceText, setReplaceText] = useState('');
@@ -403,19 +394,19 @@ export default function App() {
   const [replaceSelectionEnd, setReplaceSelectionEnd] = useState<number | null>(null);
 
   useEffect(() => {
-    if (selectedMasterId) localStorage.setItem('ui_selected_master_id', selectedMasterId);
-    else localStorage.removeItem('ui_selected_master_id');
+    if (selectedMasterId) safeStorage.setItem('ui_selected_master_id', selectedMasterId);
+    else safeStorage.removeItem('ui_selected_master_id');
   }, [selectedMasterId]);
 
   useEffect(() => {
-    if (selectedNegativeId) localStorage.setItem('ui_selected_negative_id', selectedNegativeId);
-    else localStorage.removeItem('ui_selected_negative_id');
+    if (selectedNegativeId) safeStorage.setItem('ui_selected_negative_id', selectedNegativeId);
+    else safeStorage.removeItem('ui_selected_negative_id');
   }, [selectedNegativeId]);
 
   
 
   useEffect(() => {
-    localStorage.setItem('ui_active_editor', activeEditor);
+    safeStorage.setItem('ui_active_editor', activeEditor);
   }, [activeEditor]);
   const [positiveCursorPos, setPositiveCursorPos] = useState<number | null>(null);
   const [positiveSelectionEnd, setPositiveSelectionEnd] = useState<number | null>(null);
@@ -612,39 +603,39 @@ export default function App() {
   }, [data.parts, editorText, negativeEditorText]);
 
   const [sidebarPosition, setSidebarPosition] = useState<'left' | 'right'>(() => {
-    return (localStorage.getItem('sidebar_position') as 'left' | 'right') || 'left';
+    return (safeStorage.getItem('sidebar_position') as 'left' | 'right') || 'left';
   });
   const [sidebarWidth, setSidebarWidth] = useState(() => {
-    return Math.max(340, Number(localStorage.getItem('sidebar_width')) || 420);
+    return Math.max(340, Number(safeStorage.getItem('sidebar_width')) || 420);
   });
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
-    return localStorage.getItem('ui_is_sidebar_open') !== 'false';
+    return safeStorage.getItem('ui_is_sidebar_open') !== 'false';
   });
   const [sidebarTab, setSidebarTab] = useState<'parts' | 'master' | 'memo'>(() => {
-    return (localStorage.getItem('ui_sidebar_tab') as 'parts' | 'master' | 'memo') || 'parts';
+    return (safeStorage.getItem('ui_sidebar_tab') as 'parts' | 'master' | 'memo') || 'parts';
   });
   const [isDataManagementOpen, setIsDataManagementOpen] = useState(() => {
-    return localStorage.getItem('ui_is_data_management_open') === 'true';
+    return safeStorage.getItem('ui_is_data_management_open') === 'true';
   });
 
   useEffect(() => {
-    localStorage.setItem('sidebar_position', sidebarPosition);
+    safeStorage.setItem('sidebar_position', sidebarPosition);
   }, [sidebarPosition]);
 
   useEffect(() => {
-    localStorage.setItem('sidebar_width', String(sidebarWidth));
+    safeStorage.setItem('sidebar_width', String(sidebarWidth));
   }, [sidebarWidth]);
 
   useEffect(() => {
-    localStorage.setItem('ui_is_sidebar_open', String(isSidebarOpen));
+    safeStorage.setItem('ui_is_sidebar_open', String(isSidebarOpen));
   }, [isSidebarOpen]);
 
   useEffect(() => {
-    localStorage.setItem('ui_sidebar_tab', sidebarTab);
+    safeStorage.setItem('ui_sidebar_tab', sidebarTab);
   }, [sidebarTab]);
 
   useEffect(() => {
-    localStorage.setItem('ui_is_data_management_open', String(isDataManagementOpen));
+    safeStorage.setItem('ui_is_data_management_open', String(isDataManagementOpen));
   }, [isDataManagementOpen]);
 
   const [exportDirectoryName, setExportDirectoryName] = useState<string>('');
@@ -812,7 +803,7 @@ export default function App() {
   }, [sidebarWidth, sidebarPosition]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    safeStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   }, [data]);
 
   const cleanString = (text: string) => {
@@ -1188,7 +1179,7 @@ export default function App() {
 
   const [sectionOrder, setSectionOrder] = useState<number[]>(() => {
     try {
-      const saved = localStorage.getItem('variation_section_order');
+      const saved = safeStorage.getItem('variation_section_order');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -1200,7 +1191,7 @@ export default function App() {
   useEffect(() => {
     const handleSectionOrderUpdate = () => {
       try {
-        const saved = localStorage.getItem('variation_section_order');
+        const saved = safeStorage.getItem('variation_section_order');
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed) && parsed.length > 0) {
@@ -1224,7 +1215,7 @@ export default function App() {
 
   const handleCopyToMixer = (categoryId: string, title: string, content: string, items?: {name: string, content: string}[]) => {
     showToast(lang === 'en' ? 'Copied to Prompt Mixer' : 'プロンプトミキサーへコピーしました');
-    const savedPresetsStr = localStorage.getItem('attribute_mixer_custom_presets_v7') || localStorage.getItem('attribute_mixer_custom_presets_v6') || localStorage.getItem('attribute_mixer_custom_presets_v5') || localStorage.getItem('attribute_mixer_custom_presets_v4') || localStorage.getItem('attribute_mixer_custom_presets_v3') || localStorage.getItem('attribute_mixer_custom_presets_v2') || localStorage.getItem('attribute_mixer_custom_presets_v1') || localStorage.getItem('attribute_mixer_custom_presets');
+    const savedPresetsStr = safeStorage.getItem('attribute_mixer_custom_presets_v7') || safeStorage.getItem('attribute_mixer_custom_presets_v6') || safeStorage.getItem('attribute_mixer_custom_presets_v5') || safeStorage.getItem('attribute_mixer_custom_presets_v4') || safeStorage.getItem('attribute_mixer_custom_presets_v3') || safeStorage.getItem('attribute_mixer_custom_presets_v2') || safeStorage.getItem('attribute_mixer_custom_presets_v1') || safeStorage.getItem('attribute_mixer_custom_presets');
     
     let currentPresets: any = {};
     if (savedPresetsStr) {
@@ -1257,7 +1248,7 @@ export default function App() {
       }
     }
     
-    localStorage.setItem('attribute_mixer_custom_presets_v7', JSON.stringify(currentPresets));
+    safeStorage.setItem('attribute_mixer_custom_presets_v7', JSON.stringify(currentPresets));
     window.dispatchEvent(new Event('mixer_presets_updated')); // Re-render AttributeMixer if it's listening
     setSaveMasterFromPartData(null); // Close modal
     
@@ -1745,8 +1736,8 @@ export default function App() {
       if (options?.includeTabs && tabsData && Array.isArray(tabsData) && tabsData.length > 0) {
         setTabs(tabsData);
         setActiveTabId(tabsData[0].id);
-        localStorage.setItem('ui_editor_tabs', JSON.stringify(tabsData));
-        localStorage.setItem('ui_active_tab_id', tabsData[0].id);
+        safeStorage.setItem('ui_editor_tabs', JSON.stringify(tabsData));
+        safeStorage.setItem('ui_active_tab_id', tabsData[0].id);
       }
 
       if (normalizedMasters && normalizedMasters.length > 0) {
@@ -1865,9 +1856,9 @@ export default function App() {
       customSectionNames: data.customSectionNames || {}
     };
 
-    const presetsStr = localStorage.getItem('attribute_mixer_custom_presets_v7') || localStorage.getItem('attribute_mixer_custom_presets_v6') || localStorage.getItem('attribute_mixer_custom_presets_v5') || localStorage.getItem('attribute_mixer_custom_presets_v4') || localStorage.getItem('attribute_mixer_custom_presets_v3') || localStorage.getItem('attribute_mixer_custom_presets_v2') || localStorage.getItem('attribute_mixer_custom_presets_v1') || localStorage.getItem('attribute_mixer_custom_presets');
-    const combosStr = localStorage.getItem('attribute_mixer_combinations_v1') || localStorage.getItem('attribute_mixer_combinations');
-    const catsStr = localStorage.getItem('attribute_mixer_categories_v2') || localStorage.getItem('attribute_mixer_categories_v1') || localStorage.getItem('attribute_mixer_categories');
+    const presetsStr = safeStorage.getItem('attribute_mixer_custom_presets_v7') || safeStorage.getItem('attribute_mixer_custom_presets_v6') || safeStorage.getItem('attribute_mixer_custom_presets_v5') || safeStorage.getItem('attribute_mixer_custom_presets_v4') || safeStorage.getItem('attribute_mixer_custom_presets_v3') || safeStorage.getItem('attribute_mixer_custom_presets_v2') || safeStorage.getItem('attribute_mixer_custom_presets_v1') || safeStorage.getItem('attribute_mixer_custom_presets');
+    const combosStr = safeStorage.getItem('attribute_mixer_combinations_v1') || safeStorage.getItem('attribute_mixer_combinations');
+    const catsStr = safeStorage.getItem('attribute_mixer_categories_v2') || safeStorage.getItem('attribute_mixer_categories_v1') || safeStorage.getItem('attribute_mixer_categories');
     
     const exportData = {
       title: "Solid Square Prompt Mixer (Overall)",
@@ -1876,8 +1867,8 @@ export default function App() {
       attributeMixerPresets: presetsStr ? JSON.parse(presetsStr) : undefined,
       attributeMixerCombos: combosStr ? JSON.parse(combosStr) : undefined,
       attributeMixerCategories: catsStr ? JSON.parse(catsStr) : undefined,
-      uiEditorTabs: localStorage.getItem('ui_editor_tabs') ? JSON.parse(localStorage.getItem('ui_editor_tabs')!) : undefined,
-      variationSectionOrder: localStorage.getItem('variation_section_order') ? JSON.parse(localStorage.getItem('variation_section_order')!) : undefined
+      uiEditorTabs: safeStorage.getItem('ui_editor_tabs') ? JSON.parse(safeStorage.getItem('ui_editor_tabs')!) : undefined,
+      variationSectionOrder: safeStorage.getItem('variation_section_order') ? JSON.parse(safeStorage.getItem('variation_section_order')!) : undefined
     };
 
     const jsonString = JSON.stringify(exportData, null, 2);
@@ -1953,9 +1944,9 @@ export default function App() {
     const formattedDate = `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
     const dateStr = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
     
-    const presetsStr = localStorage.getItem('attribute_mixer_custom_presets_v7') || localStorage.getItem('attribute_mixer_custom_presets_v6') || localStorage.getItem('attribute_mixer_custom_presets_v5') || localStorage.getItem('attribute_mixer_custom_presets_v4') || localStorage.getItem('attribute_mixer_custom_presets_v3') || localStorage.getItem('attribute_mixer_custom_presets_v2') || localStorage.getItem('attribute_mixer_custom_presets_v1') || localStorage.getItem('attribute_mixer_custom_presets');
-    const combosStr = localStorage.getItem('attribute_mixer_combinations_v1') || localStorage.getItem('attribute_mixer_combinations');
-    const catsStr = localStorage.getItem('attribute_mixer_categories_v2') || localStorage.getItem('attribute_mixer_categories_v1') || localStorage.getItem('attribute_mixer_categories');
+    const presetsStr = safeStorage.getItem('attribute_mixer_custom_presets_v7') || safeStorage.getItem('attribute_mixer_custom_presets_v6') || safeStorage.getItem('attribute_mixer_custom_presets_v5') || safeStorage.getItem('attribute_mixer_custom_presets_v4') || safeStorage.getItem('attribute_mixer_custom_presets_v3') || safeStorage.getItem('attribute_mixer_custom_presets_v2') || safeStorage.getItem('attribute_mixer_custom_presets_v1') || safeStorage.getItem('attribute_mixer_custom_presets');
+    const combosStr = safeStorage.getItem('attribute_mixer_combinations_v1') || safeStorage.getItem('attribute_mixer_combinations');
+    const catsStr = safeStorage.getItem('attribute_mixer_categories_v2') || safeStorage.getItem('attribute_mixer_categories_v1') || safeStorage.getItem('attribute_mixer_categories');
     
     const exportData = {
       title: "Solid Square Prompt Mixer (Parts Only)",
@@ -2462,25 +2453,15 @@ export default function App() {
     if (importedMixerData) {
       if (importedMixerData.categories) {
         const catData = typeof importedMixerData.categories === 'string' ? importedMixerData.categories : JSON.stringify(importedMixerData.categories);
-        localStorage.setItem('attribute_mixer_categories_v2', catData);
-        localStorage.setItem('attribute_mixer_categories_v1', catData);
-        localStorage.setItem('attribute_mixer_categories', catData);
+        safeStorage.setItem('attribute_mixer_categories_v2', catData);
       }
       if (importedMixerData.presets) {
         const presetData = typeof importedMixerData.presets === 'string' ? importedMixerData.presets : JSON.stringify(importedMixerData.presets);
-        localStorage.setItem('attribute_mixer_custom_presets_v7', presetData);
-        localStorage.setItem('attribute_mixer_custom_presets_v6', presetData);
-        localStorage.setItem('attribute_mixer_custom_presets_v5', presetData);
-        localStorage.setItem('attribute_mixer_custom_presets_v4', presetData);
-        localStorage.setItem('attribute_mixer_custom_presets_v3', presetData);
-        localStorage.setItem('attribute_mixer_custom_presets_v2', presetData);
-        localStorage.setItem('attribute_mixer_custom_presets_v1', presetData);
-        localStorage.setItem('attribute_mixer_custom_presets', presetData);
+        safeStorage.setItem('attribute_mixer_custom_presets_v7', presetData);
       }
       if (importedMixerData.combos) {
         const comboData = typeof importedMixerData.combos === 'string' ? importedMixerData.combos : JSON.stringify(importedMixerData.combos);
-        localStorage.setItem('attribute_mixer_combinations_v1', comboData);
-        localStorage.setItem('attribute_mixer_combinations', comboData);
+        safeStorage.setItem('attribute_mixer_combinations_v1', comboData);
       }
       window.dispatchEvent(new Event('attributeMixerDataImported'));
       window.dispatchEvent(new Event('mixer_presets_updated'));

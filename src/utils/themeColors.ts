@@ -1,3 +1,5 @@
+import { safeStorage } from './safeStorage';
+
 export type ThemeName = 'light' | 'dark' | 'black' | 'navy' | 'pink' | 'mono' | 'red' | 'peper';
 
 export interface ThemeColorConfig {
@@ -86,7 +88,7 @@ const STORAGE_KEY = 'custom_theme_colors_v1';
 
 export function getCustomThemeColors(): Record<ThemeName, ThemeColorConfig> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = safeStorage.getItem(STORAGE_KEY);
     if (raw) {
       return JSON.parse(raw);
     }
@@ -107,7 +109,7 @@ export function getCustomThemeColors(): Record<ThemeName, ThemeColorConfig> {
 
 export function saveCustomThemeColors(colors: Record<ThemeName, ThemeColorConfig>) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(colors));
+    safeStorage.setItem(STORAGE_KEY, JSON.stringify(colors));
   } catch (e) {
     console.error('Failed to save custom theme colors', e);
   }
