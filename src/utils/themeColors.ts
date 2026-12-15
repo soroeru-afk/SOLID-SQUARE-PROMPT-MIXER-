@@ -1,6 +1,6 @@
 import { safeStorage } from './safeStorage';
 
-export type ThemeName = 'light' | 'dark' | 'black' | 'navy' | 'pink' | 'mono' | 'red' | 'peper';
+export type ThemeName = 'mono' | 'light' | 'navy' | 'dark' | 'black' | 'peper' | 'red';
 
 export interface ThemeColorConfig {
   markColor?: string;
@@ -8,6 +8,20 @@ export interface ThemeColorConfig {
 }
 
 export const THEME_DEFAULT_COLORS: Record<ThemeName, { markColor: string; toolbarIconColor: string; label: string; nameJa: string; dotColor: string }> = {
+  mono: {
+    markColor: '#000000',
+    toolbarIconColor: '#000000',
+    label: 'MONO',
+    nameJa: 'モノトーン',
+    dotColor: '#FFFFFF'
+  },
+  light: {
+    markColor: '#334155',
+    toolbarIconColor: '#475569',
+    label: 'LIGHT',
+    nameJa: 'ライト',
+    dotColor: '#E2E8F0'
+  },
   navy: {
     markColor: '#93C5FD',
     toolbarIconColor: '#93C5FD',
@@ -29,26 +43,12 @@ export const THEME_DEFAULT_COLORS: Record<ThemeName, { markColor: string; toolba
     nameJa: 'ブラック',
     dotColor: '#171717'
   },
-  pink: {
-    markColor: '#F472B6',
-    toolbarIconColor: '#F472B6',
-    label: 'PINK',
-    nameJa: 'ピンク',
-    dotColor: '#E05688'
-  },
-  light: {
-    markColor: '#334155',
-    toolbarIconColor: '#475569',
-    label: 'LIGHT',
-    nameJa: 'ライト',
-    dotColor: '#E2E8F0'
-  },
-  mono: {
-    markColor: '#000000',
-    toolbarIconColor: '#000000',
-    label: 'MONO',
-    nameJa: 'モノトーン',
-    dotColor: '#FFFFFF'
+  peper: {
+    markColor: '#D95430',
+    toolbarIconColor: '#D95430',
+    label: 'PEPER',
+    nameJa: 'ペーパー',
+    dotColor: '#D95430'
   },
   red: {
     markColor: '#FFB0B0',
@@ -56,13 +56,6 @@ export const THEME_DEFAULT_COLORS: Record<ThemeName, { markColor: string; toolba
     label: 'RED',
     nameJa: 'レッド',
     dotColor: '#EF4444'
-  },
-  peper: {
-    markColor: '#D95430',
-    toolbarIconColor: '#D95430',
-    label: 'PEPER',
-    nameJa: 'ペーパー',
-    dotColor: '#D95430'
   },
 };
 
@@ -96,14 +89,13 @@ export function getCustomThemeColors(): Record<ThemeName, ThemeColorConfig> {
     console.error('Failed to load custom theme colors', e);
   }
   return {
+    mono: {},
     light: {},
+    navy: {},
     dark: {},
     black: {},
-    navy: {},
-    pink: {},
-    mono: {},
-    red: {},
     peper: {},
+    red: {},
   };
 }
 

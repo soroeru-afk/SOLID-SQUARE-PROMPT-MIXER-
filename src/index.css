@@ -54,29 +54,13 @@
   --bg-surface: #361010;
   --border-main: #4a1515;
   --border-hover: #6b1f1f;
-  --text-main: #ffe5e5;
-  --text-dim: #fca5a5;
+  --text-main: #FDF2F2;
+  --text-dim: #EAD5D5;
   --accent-main: #ef4444;
   --accent-dim: rgba(239, 68, 68, 0.3);
   --thumb-bg: #ef4444;
   --mark-color: #FFB0B0;
   --toolbar-icon-color: #FFA0A0;
-}
-
-.theme-pink {
-  --bg-base: #140d12;
-  --bg-panel: #1a1017;
-  --bg-input: #22151e;
-  --bg-surface: #2e1b29;
-  --border-main: #452136;
-  --border-hover: #78345a;
-  --text-main: #fce7f3;
-  --text-dim: #be6b8e;
-  --accent-main: #db2777;
-  --accent-dim: rgba(219, 39, 119, 0.25);
-  --thumb-bg: #db2777;
-  --mark-color: #f472b6;
-  --toolbar-icon-color: #f472b6;
 }
 
 .theme-light {

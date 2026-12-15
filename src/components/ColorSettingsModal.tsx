@@ -65,14 +65,13 @@ export const ColorSettingsModal: React.FC<ColorSettingsModalProps> = ({
 
   const handleResetAll = () => {
     const reset: Record<ThemeName, {}> = {
+      mono: {},
       light: {},
+      navy: {},
       dark: {},
       black: {},
-      navy: {},
-      pink: {},
-      mono: {},
-      red: {},
-      peper: {}
+      peper: {},
+      red: {}
     };
     setColorsState(reset);
     saveCustomThemeColors(reset);
@@ -108,8 +107,8 @@ export const ColorSettingsModal: React.FC<ColorSettingsModalProps> = ({
             <label className="text-[11px] font-mono text-text-dim block mb-2 font-bold">
               {lang === 'en' ? 'TARGET THEME:' : '設定対象テーマ:'}
             </label>
-            <div className="grid grid-cols-4 sm:grid-cols-8 gap-1 bg-bg-base p-1 border border-border-main">
-              {(['navy', 'dark', 'black', 'pink', 'light', 'mono', 'red', 'peper'] as ThemeName[]).map(themeName => {
+            <div className="grid grid-cols-4 sm:grid-cols-7 gap-1 bg-bg-base p-1 border border-border-main">
+              {(['mono', 'light', 'navy', 'dark', 'black', 'peper', 'red'] as ThemeName[]).map(themeName => {
                 const isCurrent = themeName === selectedThemeTab;
                 const isGlobalActive = themeName === currentTheme;
                 return (

@@ -20,7 +20,7 @@ import { getFileHandle, setFileHandle, clearFileHandle } from './idb';
 import { calculateCursorPos } from './utils/cursorUtils';
 import { applyThemeColors, ThemeName, THEME_DEFAULT_COLORS } from './utils/themeColors';
 
-const THEME_CYCLE: ThemeName[] = ['navy', 'dark', 'black', 'pink', 'light', 'mono', 'red', 'peper'];
+const THEME_CYCLE: ThemeName[] = ['mono', 'light', 'navy', 'dark', 'black', 'peper', 'red'];
 import { getOrderedCategories } from './utils/categoryUtils';
 import { detectExternalToolImport, isExternalToolFilename } from './utils/importGuard';
 import { DEFAULT_CATEGORIES, CategoryDef } from './components/AttributeMixer';
@@ -144,7 +144,10 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeName>(() => {
     const saved = safeStorage.getItem('ui_theme');
     if (saved === 'paper') return 'peper';
-    return (saved as ThemeName) || 'light';
+    if (saved && THEME_CYCLE.includes(saved as ThemeName)) {
+      return saved as ThemeName;
+    }
+    return 'light';
   });
   const [isThemeMenuOpen, setIsThemeMenuOpen] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement>(null);
@@ -305,7 +308,6 @@ export default function App() {
         dark: '#14161A',
         black: '#050505',
         red: '#1c0a0a',
-        pink: '#1a1017',
         light: '#e4e4e7',
         mono: '#f4f4f5',
         navy: '#0d1222',
@@ -2710,7 +2712,7 @@ export default function App() {
               >
                 <span 
                   className="w-2 h-2 shrink-0 border border-black/40" 
-                  style={{ backgroundColor: THEME_DEFAULT_COLORS[theme]?.dotColor || '#E05688' }} 
+                  style={{ backgroundColor: THEME_DEFAULT_COLORS[theme]?.dotColor || '#64748B' }} 
                 />
                 <span className="uppercase tracking-wider">
                   {THEME_DEFAULT_COLORS[theme]?.label || theme.toUpperCase()}
