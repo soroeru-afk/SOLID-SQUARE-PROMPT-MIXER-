@@ -3,16 +3,30 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { CheckSquare, Square, X, AlertTriangle } from 'lucide-react';
 import { Language, t } from '../i18n';
+import { WorkspaceMode } from '../types';
+
+export interface WorkspaceSummaryCounts {
+  mastersCount: number;
+  negativesCount: number;
+  memosCount: number;
+  partsCount: number;
+  tabsCount: number;
+}
 
 export interface OverallImportSummary {
   filename?: string;
   exportDate?: string;
+  isDualWorkspace?: boolean;
+  sourceMode?: WorkspaceMode;
+  activeMode?: WorkspaceMode;
   mastersCount: number;
   negativesCount: number;
   memosCount: number;
   partsCount: number;
   hasMixer: boolean;
   tabsCount: number;
+  characterSummary?: WorkspaceSummaryCounts;
+  objectSpaceSummary?: WorkspaceSummaryCounts;
 }
 
 interface OverallImportModalProps {
@@ -38,6 +52,11 @@ export const OverallImportModal: React.FC<OverallImportModalProps> = ({
     }
   }, [isOpen, summary]);
 
+  const getModeLabel = (mode?: WorkspaceMode) => {
+    if (mode === 'object_space') return t('workspace_object_space', lang);
+    return t('workspace_character', lang);
+  };
+
   const modalContent = (
     <AnimatePresence>
       {isOpen && summary && (
@@ -52,7 +71,7 @@ export const OverallImportModal: React.FC<OverallImportModalProps> = ({
             {/* Header */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-border-main bg-bg-surface shrink-0">
               <span className="text-xs font-mono font-bold text-text-main uppercase tracking-wider">
-                {lang === 'en' ? 'Confirm Overall Import' : '全体インポートの確認'}
+                {lang === 'en' ? 'Confirm Import' : 'インポートの確認'}
               </span>
               <button
                 onClick={onCancel}
@@ -65,7 +84,7 @@ export const OverallImportModal: React.FC<OverallImportModalProps> = ({
 
             {/* Body */}
             <div className="p-5 flex flex-col gap-4 text-xs font-mono">
-              {(summary.filename || summary.exportDate) && (
+              {(summary.filename || summary.exportDate || summary.isDualWorkspace !== undefined) && (
                 <div className="bg-bg-base border border-border-main px-3 py-2 flex flex-col gap-1 text-[11px]">
                   {summary.filename && (
                     <div className="flex items-center justify-between gap-2">
@@ -81,59 +100,109 @@ export const OverallImportModal: React.FC<OverallImportModalProps> = ({
                       <span className="text-text-main">{summary.exportDate}</span>
                     </div>
                   )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-text-dim shrink-0">{lang === 'en' ? 'TARGET:' : '取り込み先:'}</span>
+                    <span className="text-text-main font-bold">
+                      {summary.isDualWorkspace
+                        ? lang === 'en'
+                          ? 'Both Modes (Character + Object & Space)'
+                          : '両モード全体（人物 ＋ 物体と空間）'
+                        : lang === 'en'
+                          ? `Current Mode (${getModeLabel(summary.activeMode)})`
+                          : `現在のモード（${getModeLabel(summary.activeMode)}）`}
+                    </span>
+                  </div>
                 </div>
               )}
 
-              {/* Data summary grid */}
-              <div className="bg-bg-input border border-border-main p-3">
-                <div className="text-[10px] text-text-dim uppercase tracking-wider mb-2">
-                  {lang === 'en' ? 'DETECTED DATA' : '読み込まれるデータ内容'}
+              {/* Data summary */}
+              {summary.isDualWorkspace && summary.characterSummary && summary.objectSpaceSummary ? (
+                <div className="flex flex-col gap-2">
+                  {[
+                    { title: getModeLabel('character'), data: summary.characterSummary },
+                    { title: getModeLabel('object_space'), data: summary.objectSpaceSummary },
+                  ].map((block, idx) => (
+                    <div key={idx} className="bg-bg-input border border-border-main p-2.5">
+                      <div className="text-[10px] text-text-main font-bold uppercase tracking-wider mb-1.5">
+                        {block.title}
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+                        <div className="flex justify-between">
+                          <span className="text-text-dim">{lang === 'en' ? 'Masters:' : 'マスター:'}</span>
+                          <span className="text-text-main font-bold">{block.data.mastersCount}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-text-dim">{lang === 'en' ? 'Negatives:' : 'ネガティブ:'}</span>
+                          <span className="text-text-main font-bold">{block.data.negativesCount}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-text-dim">{lang === 'en' ? 'Memos:' : 'メモ:'}</span>
+                          <span className="text-text-main font-bold">{block.data.memosCount}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-text-dim">{lang === 'en' ? 'Parts:' : 'パーツ:'}</span>
+                          <span className="text-text-main font-bold">{block.data.partsCount}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
-                  <div className="flex justify-between">
-                    <span className="text-text-dim">{lang === 'en' ? 'Masters:' : 'マスター:'}</span>
-                    <span className="text-text-main font-bold">{summary.mastersCount}</span>
+              ) : (
+                <div className="bg-bg-input border border-border-main p-3">
+                  <div className="text-[10px] text-text-dim uppercase tracking-wider mb-2">
+                    {lang === 'en' ? 'DETECTED DATA' : '読み込まれるデータ内容'}
+                    {summary.sourceMode ? ` (${getModeLabel(summary.sourceMode)})` : ''}
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-text-dim">{lang === 'en' ? 'Negatives:' : 'ネガティブ:'}</span>
-                    <span className="text-text-main font-bold">{summary.negativesCount}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-text-dim">{lang === 'en' ? 'Memos:' : 'メモ:'}</span>
-                    <span className="text-text-main font-bold">{summary.memosCount}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-text-dim">{lang === 'en' ? 'Parts:' : 'パーツ:'}</span>
-                    <span className="text-text-main font-bold">{summary.partsCount}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-text-dim">{lang === 'en' ? 'Mixer:' : 'ミキサー設定:'}</span>
-                    <span className="text-text-main font-bold">
-                      {summary.hasMixer ? (lang === 'en' ? 'Included' : 'あり') : (lang === 'en' ? 'None' : 'なし')}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-text-dim">{lang === 'en' ? 'Editor Tabs:' : 'タブ情報:'}</span>
-                    <span className="text-text-main font-bold">{summary.tabsCount}</span>
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-text-dim">{lang === 'en' ? 'Masters:' : 'マスター:'}</span>
+                      <span className="text-text-main font-bold">{summary.mastersCount}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-text-dim">{lang === 'en' ? 'Negatives:' : 'ネガティブ:'}</span>
+                      <span className="text-text-main font-bold">{summary.negativesCount}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-text-dim">{lang === 'en' ? 'Memos:' : 'メモ:'}</span>
+                      <span className="text-text-main font-bold">{summary.memosCount}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-text-dim">{lang === 'en' ? 'Parts:' : 'パーツ:'}</span>
+                      <span className="text-text-main font-bold">{summary.partsCount}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-text-dim">{lang === 'en' ? 'Mixer:' : 'ミキサー設定:'}</span>
+                      <span className="text-text-main font-bold">
+                        {summary.hasMixer ? (lang === 'en' ? 'Included' : 'あり') : (lang === 'en' ? 'None' : 'なし')}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-text-dim">{lang === 'en' ? 'Editor Tabs:' : 'タブ情報:'}</span>
+                      <span className="text-text-main font-bold">{summary.tabsCount}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Overwrite note */}
               <div className="flex items-start gap-2 text-[11px] text-text-dim leading-relaxed">
                 <AlertTriangle className="w-3.5 h-3.5 text-text-main shrink-0 mt-0.5" />
                 <span>
-                  {lang === 'en'
-                    ? 'Data other than editor tabs (Masters, Negatives, Memos, Parts, Mixer settings) will overwrite current data.'
-                    : 'タブ以外のデータ（マスター・ネガティブ・メモ・パーツ・ミキサー設定等）は、ファイルの内容で上書きされます。'}
+                  {summary.isDualWorkspace
+                    ? lang === 'en'
+                      ? 'Both Character and Object & Space data (Masters, Negatives, Memos, Parts, Mixer Presets) will be overwritten.'
+                      : '人物・物体と空間の両モードのデータ（マスター・ネガティブ・メモ・パーツ・組み合わせ設定）が上書き復元されます。'
+                    : lang === 'en'
+                      ? `Data in the current mode (${getModeLabel(summary.activeMode)}) other than editor tabs will be overwritten.`
+                      : `現在選択中のモード（${getModeLabel(summary.activeMode)}）のタブ以外のデータがファイル内容で上書きされます。`}
                 </span>
               </div>
 
-              {/* Option C: Tab restoration checkbox (default OFF) */}
+              {/* Tab restoration checkbox */}
               {summary.tabsCount > 0 ? (
                 <button
                   type="button"
-                  onClick={() => setIncludeTabs(prev => !prev)}
+                  onClick={() => setIncludeTabs((prev) => !prev)}
                   className={`w-full text-left border p-3 transition-colors flex items-start gap-2.5 cursor-pointer ${
                     includeTabs
                       ? 'bg-bg-surface border-border-hover'
@@ -155,12 +224,12 @@ export const OverallImportModal: React.FC<OverallImportModalProps> = ({
                     </span>
                     <span className="text-[10px] text-text-dim leading-relaxed">
                       {includeTabs
-                        ? (lang === 'en'
-                            ? `Current open tabs will be replaced with ${summary.tabsCount} tabs from this file.`
-                            : `現在開いているタブは破棄され、ファイル内のタブ（${summary.tabsCount}件）で上書きされます。`)
-                        : (lang === 'en'
-                            ? 'Current open tabs on this PC will be preserved (tab data in file will be skipped).'
-                            : '現在このPCで開いているタブをそのまま維持します（ファイル内のタブは読み込みません）。')}
+                        ? lang === 'en'
+                          ? `Current open tabs will be replaced with ${summary.tabsCount} tabs from this file.`
+                          : `現在開いているタブは破棄され、ファイル内のタブ（${summary.tabsCount}件）で上書きされます。`
+                        : lang === 'en'
+                          ? 'Current open tabs on this PC will be preserved (tab data in file will be skipped).'
+                          : '現在このPCで開いているタブをそのまま維持します（ファイル内のタブは読み込みません）。'}
                     </span>
                   </div>
                 </button>

@@ -9,12 +9,15 @@ import { ConfirmModal } from './ConfirmModal';
 import { extractMetadataFromImage } from '../utils/imageMetadata';
 import { calculateCursorPos } from '../utils/cursorUtils';
 import { safeStorage } from '../utils/safeStorage';
+import { WorkspaceMode } from '../types';
 
 
 interface PreviewColumnProps {
+  workspaceMode?: WorkspaceMode;
   tabs?: { id: string, name: string, pos: string, neg: string, isMemo?: boolean }[];
   activeTabId?: string;
   isMemoTab?: boolean;
+  hideNegativeArea?: boolean;
   onTabChange?: (id: string) => void;
   onTabAdd?: () => void;
   onTabClose?: (id: string) => void;
@@ -95,6 +98,7 @@ export const PreviewColumn: React.FC<PreviewColumnProps> = ({
   tabs = [],
   activeTabId = '',
   isMemoTab = false,
+  hideNegativeArea = false,
   onTabChange,
   onTabAdd,
   onTabClose,
@@ -117,6 +121,7 @@ export const PreviewColumn: React.FC<PreviewColumnProps> = ({
   selectedPartName,
   uniqueCategories = [],
   customSectionNames,
+  workspaceMode = 'character',
   activeMasterTab = 'master',
   lang,
   paperMode = false,
@@ -2664,6 +2669,8 @@ const handleResizeStart = (e: React.MouseEvent) => {
           )}
         </div>
         
+        {!hideNegativeArea && (
+        <>
         {/* Move/Copy Text Buttons & Resizer */}
         <div className="flex justify-center -my-3 relative z-10">
           <div 
@@ -2798,11 +2805,13 @@ const handleResizeStart = (e: React.MouseEvent) => {
             />
           </div>
         </div>
+        </>
+        )}
         </div>
 
         {/* Always-Visible Vertical Editor Tool Rail (Draggable Sections) */}
         <aside
-          className="w-[204px] shrink-0 border-l border-border-main bg-bg-base overflow-y-auto flex flex-col p-2.5 gap-3 select-none"
+          className="w-[204px] shrink-0 border-l border-border-main bg-bg-base overflow-y-auto thin-scrollbar flex flex-col p-2.5 gap-3 select-none"
           onDragOver={(e) => {
             if (!draggedToolSection) return;
             e.preventDefault();
@@ -3215,6 +3224,7 @@ const handleResizeStart = (e: React.MouseEvent) => {
         items={savePartItems}
         categories={uniqueCategories}
         customSectionNames={customSectionNames}
+        workspaceMode={workspaceMode}
         selectedId={selectedPartId}
         selectedName={selectedPartName}
         onConfirm={(name, category, section, items, isUpdate) => {

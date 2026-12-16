@@ -6,135 +6,148 @@ import { PreviewColumn } from './components/PreviewColumn';
 import { MemoColumn } from './components/MemoColumn';
 import { SavePartModal } from './components/SavePartModal';
 import { SaveMasterModal } from './components/SaveMasterModal';
-import { SaveMixerModal } from './components/SaveMixerModal';
 import { PromptComparisonImportModal } from './components/PromptComparisonImportModal';
 import { PartComparisonImportModal } from './components/PartComparisonImportModal';
+import { OverallImportModal, OverallImportSummary, WorkspaceSummaryCounts } from './components/OverallImportModal';
 import { ColorSettingsModal } from './components/ColorSettingsModal';
-import { OverallImportModal, OverallImportSummary } from './components/OverallImportModal';
+import { ConfirmModal } from './components/ConfirmModal';
 import { Toast } from './components/Toast';
-import { initialData } from './data';
-import { AppData, MasterPrompt, VariationPart } from './types';
+import { initialData, initialObjectSpaceData } from './data';
+import { AppData, EditorTab, MasterPrompt, MixerCombination, VariationPart, WorkspaceMode } from './types';
 import { Language, t, translations } from './i18n';
-import { ArrowLeftRight, Undo2, Redo2, ChevronLeft, ChevronRight, Check, Maximize, Minimize, Layers, FileText, Bookmark, HardDrive, ChevronDown, ChevronUp, Palette } from 'lucide-react';
+import { ArrowLeftRight, Undo2, Redo2, ChevronLeft, ChevronRight, Check, Maximize, Minimize, Layers, FileText, Bookmark, HardDrive, ChevronDown, ChevronUp, Palette, User, Box } from 'lucide-react';
 import { getFileHandle, setFileHandle, clearFileHandle } from './idb';
 import { calculateCursorPos } from './utils/cursorUtils';
 import { applyThemeColors, ThemeName, THEME_DEFAULT_COLORS } from './utils/themeColors';
-
-const THEME_CYCLE: ThemeName[] = ['mono', 'light', 'navy', 'dark', 'black', 'peper', 'red'];
 import { getOrderedCategories } from './utils/categoryUtils';
 import { detectExternalToolImport, isExternalToolFilename } from './utils/importGuard';
-import { DEFAULT_CATEGORIES, CategoryDef } from './components/AttributeMixer';
 import { safeStorage } from './utils/safeStorage';
 
-const STORAGE_KEY = 'prompt_console_data';
+const THEME_CYCLE: ThemeName[] = ['mono', 'light', 'navy', 'dark', 'black', 'peper', 'red'];
 
+const STORAGE_KEYS: Record<WorkspaceMode, string> = {
+  character: 'prompt_console_data',
+  object_space: 'prompt_console_data_object_space',
+};
 
-const mergeMixerData = (parsed: any, isAutoLoad: boolean = false) => {
-  const root = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
-  const fileTime = (parsed.exportDate || root.exportDate) ? new Date(parsed.exportDate || root.exportDate).getTime() : 0;
-  const mixerCategories = root.attributeMixerCategories || root.mixerCategories;
-  const mixerPresets = root.attributeMixerPresets || root.mixerPresets || root.presets;
-  const mixerCombos = root.attributeMixerCombos || root.mixerCombos || root.combos || root.combinations;
-  const tabsData = root.uiEditorTabs || root.tabs;
-  const sectionOrder = root.variationSectionOrder || root.sectionOrder;
+const TABS_STORAGE_KEYS: Record<WorkspaceMode, string> = {
+  character: 'ui_editor_tabs',
+  object_space: 'ui_editor_tabs_object_space',
+};
 
-  // Categories
-  if (mixerCategories) {
-    const localUpdated = Number(safeStorage.getItem('attribute_mixer_categories_updated_at') || 0);
-    if (!isAutoLoad || localUpdated <= fileTime) {
-      const incomingCats = typeof mixerCategories === 'string' ? JSON.parse(mixerCategories) : mixerCategories;
-      
-      // Get existing
-      const existingCatsStr = safeStorage.getItem('attribute_mixer_categories_v2') || safeStorage.getItem('attribute_mixer_categories_v1') || safeStorage.getItem('attribute_mixer_categories');
-      let existingCats = [];
-      if (existingCatsStr) {
-        try { existingCats = JSON.parse(existingCatsStr); } catch(e) {}
+const ACTIVE_TAB_STORAGE_KEYS: Record<WorkspaceMode, string> = {
+  character: 'ui_active_tab_id',
+  object_space: 'ui_active_tab_id_object_space',
+};
+
+const SECTION_ORDER_STORAGE_KEYS: Record<WorkspaceMode, string> = {
+  character: 'variation_section_order',
+  object_space: 'variation_section_order_object_space',
+};
+
+const MIXER_COMBOS_STORAGE_KEYS: Record<WorkspaceMode, string> = {
+  character: 'unified_mixer_combinations_character',
+  object_space: 'unified_mixer_combinations_object_space',
+};
+
+const SELECTED_MASTER_KEYS: Record<WorkspaceMode, string> = {
+  character: 'ui_selected_master_id',
+  object_space: 'ui_selected_master_id_object_space',
+};
+
+const SELECTED_NEGATIVE_KEYS: Record<WorkspaceMode, string> = {
+  character: 'ui_selected_negative_id',
+  object_space: 'ui_selected_negative_id_object_space',
+};
+
+const safeParseStorageJson = (raw: string | null): any => {
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+};
+
+const normalizeLoadedTabs = (raw: any, mode: WorkspaceMode): EditorTab[] => {
+  if (Array.isArray(raw) && raw.length > 0) {
+    let normalCount = 0;
+    return raw.map((tab: any, idx: number) => {
+      if (tab.isMemo) {
+        return {
+          id: String(tab.id || `${mode}-memo-${idx}`),
+          name: String(tab.name || 'MEMO'),
+          pos: String(tab.pos || ''),
+          neg: String(tab.neg || ''),
+          isMemo: true,
+        };
       }
-      
-      // Merge
-      const mergedCats = [...existingCats];
-      const existingIds = new Set(existingCats.map((c: any) => c.id));
-      if (Array.isArray(incomingCats)) {
-        for (const cat of incomingCats) {
-          if (!existingIds.has(cat.id)) {
-            mergedCats.push(cat);
-            existingIds.add(cat.id);
-          }
-        }
+      normalCount++;
+      return {
+        id: String(tab.id || `${mode}-tab-${idx + 1}`),
+        name: `TAB ${String(normalCount).padStart(2, '0')}`,
+        pos: String(tab.pos || ''),
+        neg: String(tab.neg || ''),
+      };
+    });
+  }
+  if (mode === 'character') {
+    return [{
+      id: 'tab-1',
+      name: 'TAB 01',
+      pos: safeStorage.getItem('ui_editor_text') || '',
+      neg: safeStorage.getItem('ui_negative_editor_text') || '',
+    }];
+  }
+  return [{
+    id: 'obj-tab-1',
+    name: 'TAB 01',
+    pos: '',
+    neg: '',
+  }];
+};
+
+const loadWorkspaceAppData = (mode: WorkspaceMode): AppData => {
+  const saved = safeStorage.getItem(STORAGE_KEYS[mode]);
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved) as AppData;
+      if (parsed && Array.isArray(parsed.parts) && Array.isArray(parsed.masters)) {
+        return parsed;
       }
-      
-      const catData = JSON.stringify(mergedCats);
-      safeStorage.setItem('attribute_mixer_categories_v2', catData);
+    } catch (e) {
+      console.error(`Failed to parse saved data for ${mode}`, e);
     }
   }
-  
-  // Presets
-  if (mixerPresets) {
-    const localUpdated = Number(safeStorage.getItem('attribute_mixer_presets_updated_at') || 0);
-    if (!isAutoLoad || localUpdated <= fileTime) {
-      const incomingPresets = typeof mixerPresets === 'string' ? JSON.parse(mixerPresets) : mixerPresets;
-      
-      const existingPresetsStr = safeStorage.getItem('attribute_mixer_custom_presets_v7') || safeStorage.getItem('attribute_mixer_custom_presets_v6') || safeStorage.getItem('attribute_mixer_custom_presets_v5') || safeStorage.getItem('attribute_mixer_custom_presets_v4') || safeStorage.getItem('attribute_mixer_custom_presets_v3') || safeStorage.getItem('attribute_mixer_custom_presets_v2') || safeStorage.getItem('attribute_mixer_custom_presets_v1') || safeStorage.getItem('attribute_mixer_custom_presets');
-      let existingPresets: any = {};
-      if (existingPresetsStr) {
-        try { existingPresets = JSON.parse(existingPresetsStr); } catch(e) {}
-      }
-      
-      const mergedPresets = { ...existingPresets };
-      if (incomingPresets && typeof incomingPresets === 'object') {
-        for (const catId in incomingPresets) {
-          if (!mergedPresets[catId]) {
-            mergedPresets[catId] = incomingPresets[catId];
-          } else if (Array.isArray(incomingPresets[catId])) {
-            const existingValues = new Set((mergedPresets[catId] || []).map((i: any) => i.value));
-            const newItems = incomingPresets[catId].filter((i: any) => !existingValues.has(i.value));
-            mergedPresets[catId] = [...mergedPresets[catId], ...newItems];
-          }
-        }
-      }
-      const presetData = JSON.stringify(mergedPresets);
-      safeStorage.setItem('attribute_mixer_custom_presets_v7', presetData);
-    }
-  }
+  return mode === 'character' ? initialData : initialObjectSpaceData;
+};
 
-  // Combos
-  if (mixerCombos) {
-    const localUpdated = Number(safeStorage.getItem('attribute_mixer_combos_updated_at') || 0);
-    if (!isAutoLoad || localUpdated <= fileTime) {
-      const incomingCombos = typeof mixerCombos === 'string' ? JSON.parse(mixerCombos) : mixerCombos;
-      
-      const existingCombosStr = safeStorage.getItem('attribute_mixer_combinations_v1') || safeStorage.getItem('attribute_mixer_combinations');
-      let existingCombos = [];
-      if (existingCombosStr) {
-        try { existingCombos = JSON.parse(existingCombosStr); } catch(e) {}
+const loadSectionOrderForMode = (mode: WorkspaceMode): number[] => {
+  try {
+    const saved = safeStorage.getItem(SECTION_ORDER_STORAGE_KEYS[mode]);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const clean = parsed.filter((n: any) => [1, 2, 3, 4, 5].includes(Number(n))).map(Number);
+        [1, 2, 3, 4, 5].forEach(n => {
+          if (!clean.includes(n)) clean.push(n);
+        });
+        return clean;
       }
-      
-      const mergedCombos = [...existingCombos];
-      const existingComboIds = new Set(existingCombos.map((c: any) => c.id));
-      if (Array.isArray(incomingCombos)) {
-        for (const combo of incomingCombos) {
-          if (!existingComboIds.has(combo.id)) {
-            mergedCombos.push(combo);
-            existingComboIds.add(combo.id);
-          }
-        }
-      }
-      const comboData = JSON.stringify(mergedCombos);
-      safeStorage.setItem('attribute_mixer_combinations_v1', comboData);
     }
-  }
-  
-  if (tabsData && !isAutoLoad) {
-    const incomingTabs = typeof tabsData === 'string' ? JSON.parse(tabsData) : tabsData;
-    safeStorage.setItem('ui_editor_tabs', JSON.stringify(incomingTabs));
-  }
-  if (sectionOrder) {
-    const incomingOrder = typeof sectionOrder === 'string' ? JSON.parse(sectionOrder) : sectionOrder;
-    safeStorage.setItem('variation_section_order', JSON.stringify(incomingOrder));
-  }
-  window.dispatchEvent(new Event('attributeMixerDataImported'));
-  window.dispatchEvent(new Event('mixer_presets_updated'));
-  window.dispatchEvent(new Event('mixer_categories_updated'));
+  } catch (e) {}
+  return [1, 2, 3, 4, 5];
+};
+
+const loadMixerCombinationsForMode = (mode: WorkspaceMode): MixerCombination[] => {
+  try {
+    const saved = safeStorage.getItem(MIXER_COMBOS_STORAGE_KEYS[mode]);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {}
+  return [];
 };
 
 export default function App() {
@@ -182,19 +195,28 @@ export default function App() {
   const [activeVariationTab, setActiveVariationTab] = useState<'parts' | 'mixer'>(() => {
     return (safeStorage.getItem('ui_active_variation_tab') as any) || 'parts';
   });
-  const [selectedMemoId, setSelectedMemoId] = useState<string | null>(null);
-  const [data, setData] = useState<AppData>(() => {
-    const saved = safeStorage.getItem('prompt_console_data');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved) as AppData;
-        return parsed;
-      } catch (e) {
-        console.error('Failed to parse saved data', e);
-      }
-    }
-    return initialData;
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => {
+    const saved = safeStorage.getItem('ui_workspace_mode');
+    return saved === 'object_space' ? 'object_space' : 'character';
   });
+  const otherMode: WorkspaceMode = workspaceMode === 'character' ? 'object_space' : 'character';
+
+  useEffect(() => {
+    safeStorage.setItem('ui_workspace_mode', workspaceMode);
+  }, [workspaceMode]);
+
+  const [workspaces, setWorkspaces] = useState<Record<WorkspaceMode, AppData>>(() => ({
+    character: loadWorkspaceAppData('character'),
+    object_space: loadWorkspaceAppData('object_space'),
+  }));
+
+  const data = workspaces[workspaceMode];
+  const setData = useCallback((updater: AppData | ((prev: AppData) => AppData)) => {
+    setWorkspaces(prev => ({
+      ...prev,
+      [workspaceMode]: typeof updater === 'function' ? updater(prev[workspaceMode]) : updater,
+    }));
+  }, [workspaceMode]);
 
     const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -248,54 +270,11 @@ export default function App() {
 
   const [savePartFromMasterData, setSavePartFromMasterData] = useState<{name?: string, content?: string, items?: {name: string, content: string}[]} | null>(null);
   const [saveMasterFromPartData, setSaveMasterFromPartData] = useState<{name?: string, content?: string, items?: {name: string, content: string}[]} | null>(null);
-  const [saveMixerFromPartData, setSaveMixerFromPartData] = useState<{name?: string, content?: string, items?: {name: string, content: string}[]} | null>(null);
   const [toastMessage, setToastMessage] = useState<{msg: string, id: number} | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage({ msg, id: Date.now() });
   }, []);
-
-  const [mixerCategories, setMixerCategories] = useState<{id: string, label: string}[]>([]);
-  useEffect(() => {
-    const loadCats = () => {
-      const saved = safeStorage.getItem('attribute_mixer_categories_v2') || safeStorage.getItem('attribute_mixer_categories_v1') || safeStorage.getItem('attribute_mixer_categories');
-      let baseCats: CategoryDef[] = [...DEFAULT_CATEGORIES];
-      if (saved) {
-        try { 
-          const parsed = JSON.parse(saved); 
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            const existingIds = new Set(parsed.map((c: any) => c.id));
-            const missingDefaults = DEFAULT_CATEGORIES.filter(c => !existingIds.has(c.id));
-            baseCats = [...parsed, ...missingDefaults];
-          }
-        } catch(e) {}
-      }
-
-      // Group exactly as shown in AttributeMixer:
-      // 1. All non-negative categories in their current order
-      // 2. All negative categories in their current order
-      const nonNeg = baseCats.filter(c => !c.isNegative);
-      const neg = baseCats.filter(c => c.isNegative);
-
-      const ordered = [...nonNeg, ...neg].map(c => ({
-        id: c.id,
-        label: c.isNegative ? `⛔ ${c.label}` : c.label
-      }));
-
-      setMixerCategories(ordered);
-    };
-    loadCats();
-    const handleCatsUpdate = () => loadCats();
-    window.addEventListener('attributeMixerDataImported', handleCatsUpdate);
-    window.addEventListener('mixer_presets_updated', handleCatsUpdate);
-    window.addEventListener('mixer_categories_updated', handleCatsUpdate);
-    return () => {
-      window.removeEventListener('attributeMixerDataImported', handleCatsUpdate);
-      window.removeEventListener('mixer_presets_updated', handleCatsUpdate);
-      window.removeEventListener('mixer_categories_updated', handleCatsUpdate);
-    };
-  }, []);
-
 
   const [isColorSettingsOpen, setIsColorSettingsOpen] = useState(false);
 
@@ -320,51 +299,80 @@ export default function App() {
     }
   }, [theme]);
 
-  const [selectedMasterId, setSelectedMasterId] = useState<string | null>(() => {
-    return safeStorage.getItem('ui_selected_master_id');
+  const [selectedMasterIdByMode, setSelectedMasterIdByMode] = useState<Record<WorkspaceMode, string | null>>(() => ({
+    character: safeStorage.getItem(SELECTED_MASTER_KEYS.character),
+    object_space: safeStorage.getItem(SELECTED_MASTER_KEYS.object_space),
+  }));
+  const [selectedNegativeIdByMode, setSelectedNegativeIdByMode] = useState<Record<WorkspaceMode, string | null>>(() => ({
+    character: safeStorage.getItem(SELECTED_NEGATIVE_KEYS.character),
+    object_space: safeStorage.getItem(SELECTED_NEGATIVE_KEYS.object_space),
+  }));
+  const [selectedMemoIdByMode, setSelectedMemoIdByMode] = useState<Record<WorkspaceMode, string | null>>({
+    character: null,
+    object_space: null,
   });
-  const [selectedNegativeId, setSelectedNegativeId] = useState<string | null>(() => {
-    return safeStorage.getItem('ui_selected_negative_id');
-  });
-  const [activePartId, setActivePartId] = useState<string | null>(null);
-  const [tabs, setTabs] = useState<{id: string, name: string, pos: string, neg: string, isMemo?: boolean}[]>(() => {
-    const saved = safeStorage.getItem('ui_editor_tabs');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          let normalCount = 0;
-          return parsed.map((t: any) => {
-            if (t.isMemo) return { ...t, name: t.name || 'MEMO' };
-            normalCount++;
-            return { ...t, name: `TAB ${String(normalCount).padStart(2, '0')}` };
-          });
-        }
-      } catch (e) {}
-    }
-    return [{
-      id: 'tab-1',
-      name: 'TAB 01',
-      pos: safeStorage.getItem('ui_editor_text') || '',
-      neg: safeStorage.getItem('ui_negative_editor_text') || ''
-    }];
+  const [activePartIdByMode, setActivePartIdByMode] = useState<Record<WorkspaceMode, string | null>>({
+    character: null,
+    object_space: null,
   });
 
-  const [activeTabId, setActiveTabId] = useState<string>(() => {
-    return safeStorage.getItem('ui_active_tab_id') || 'tab-1';
-  });
+  const selectedMasterId = selectedMasterIdByMode[workspaceMode];
+  const setSelectedMasterId = useCallback((id: string | null) => {
+    setSelectedMasterIdByMode(prev => ({ ...prev, [workspaceMode]: id }));
+  }, [workspaceMode]);
+
+  const selectedNegativeId = selectedNegativeIdByMode[workspaceMode];
+  const setSelectedNegativeId = useCallback((id: string | null) => {
+    setSelectedNegativeIdByMode(prev => ({ ...prev, [workspaceMode]: id }));
+  }, [workspaceMode]);
+
+  const selectedMemoId = selectedMemoIdByMode[workspaceMode];
+  const setSelectedMemoId = useCallback((id: string | null) => {
+    setSelectedMemoIdByMode(prev => ({ ...prev, [workspaceMode]: id }));
+  }, [workspaceMode]);
+
+  const activePartId = activePartIdByMode[workspaceMode];
+  const setActivePartId = useCallback((id: string | null) => {
+    setActivePartIdByMode(prev => ({ ...prev, [workspaceMode]: id }));
+  }, [workspaceMode]);
+
+  const [tabsByMode, setTabsByMode] = useState<Record<WorkspaceMode, EditorTab[]>>(() => ({
+    character: normalizeLoadedTabs(safeParseStorageJson(safeStorage.getItem(TABS_STORAGE_KEYS.character)), 'character'),
+    object_space: normalizeLoadedTabs(safeParseStorageJson(safeStorage.getItem(TABS_STORAGE_KEYS.object_space)), 'object_space'),
+  }));
+
+  const [activeTabIdByMode, setActiveTabIdByMode] = useState<Record<WorkspaceMode, string>>(() => ({
+    character: safeStorage.getItem(ACTIVE_TAB_STORAGE_KEYS.character) || 'tab-1',
+    object_space: safeStorage.getItem(ACTIVE_TAB_STORAGE_KEYS.object_space) || 'obj-tab-1',
+  }));
+
+  const tabs = tabsByMode[workspaceMode];
+  const activeTabId = activeTabIdByMode[workspaceMode];
+
+  const setTabs = useCallback((updater: EditorTab[] | ((prev: EditorTab[]) => EditorTab[])) => {
+    setTabsByMode(prev => ({
+      ...prev,
+      [workspaceMode]: typeof updater === 'function' ? updater(prev[workspaceMode]) : updater,
+    }));
+  }, [workspaceMode]);
+
+  const setActiveTabId = useCallback((id: string) => {
+    setActiveTabIdByMode(prev => ({ ...prev, [workspaceMode]: id }));
+  }, [workspaceMode]);
 
   const activeTab = useMemo(() => tabs.find(t => t.id === activeTabId) || tabs[0], [tabs, activeTabId]);
   const editorText = activeTab.pos;
   const negativeEditorText = activeTab.neg;
 
   useEffect(() => {
-    safeStorage.setItem('ui_editor_tabs', JSON.stringify(tabs));
-  }, [tabs]);
+    safeStorage.setItem(TABS_STORAGE_KEYS.character, JSON.stringify(tabsByMode.character));
+    safeStorage.setItem(TABS_STORAGE_KEYS.object_space, JSON.stringify(tabsByMode.object_space));
+  }, [tabsByMode]);
 
   useEffect(() => {
-    safeStorage.setItem('ui_active_tab_id', activeTabId);
-  }, [activeTabId]);
+    safeStorage.setItem(ACTIVE_TAB_STORAGE_KEYS.character, activeTabIdByMode.character);
+    safeStorage.setItem(ACTIVE_TAB_STORAGE_KEYS.object_space, activeTabIdByMode.object_space);
+  }, [activeTabIdByMode]);
 
   const setEditorText = useCallback((updater: string | ((prev: string) => string)) => {
     setTabs(prev => prev.map(t => {
@@ -374,7 +382,7 @@ export default function App() {
       }
       return t;
     }));
-  }, [activeTabId]);
+  }, [activeTabId, setTabs]);
 
   const setNegativeEditorText = useCallback((updater: string | ((prev: string) => string)) => {
     setTabs(prev => prev.map(t => {
@@ -384,7 +392,7 @@ export default function App() {
       }
       return t;
     }));
-  }, [activeTabId]);
+  }, [activeTabId, setTabs]);
   const [activeEditor, setActiveEditor] = useState<'positive' | 'negative' | 'find' | 'replace'>(() => {
     return (safeStorage.getItem('ui_active_editor') as any) || 'positive';
   });
@@ -396,14 +404,18 @@ export default function App() {
   const [replaceSelectionEnd, setReplaceSelectionEnd] = useState<number | null>(null);
 
   useEffect(() => {
-    if (selectedMasterId) safeStorage.setItem('ui_selected_master_id', selectedMasterId);
-    else safeStorage.removeItem('ui_selected_master_id');
-  }, [selectedMasterId]);
+    if (selectedMasterIdByMode.character) safeStorage.setItem(SELECTED_MASTER_KEYS.character, selectedMasterIdByMode.character);
+    else safeStorage.removeItem(SELECTED_MASTER_KEYS.character);
+    if (selectedMasterIdByMode.object_space) safeStorage.setItem(SELECTED_MASTER_KEYS.object_space, selectedMasterIdByMode.object_space);
+    else safeStorage.removeItem(SELECTED_MASTER_KEYS.object_space);
+  }, [selectedMasterIdByMode]);
 
   useEffect(() => {
-    if (selectedNegativeId) safeStorage.setItem('ui_selected_negative_id', selectedNegativeId);
-    else safeStorage.removeItem('ui_selected_negative_id');
-  }, [selectedNegativeId]);
+    if (selectedNegativeIdByMode.character) safeStorage.setItem(SELECTED_NEGATIVE_KEYS.character, selectedNegativeIdByMode.character);
+    else safeStorage.removeItem(SELECTED_NEGATIVE_KEYS.character);
+    if (selectedNegativeIdByMode.object_space) safeStorage.setItem(SELECTED_NEGATIVE_KEYS.object_space, selectedNegativeIdByMode.object_space);
+    else safeStorage.removeItem(SELECTED_NEGATIVE_KEYS.object_space);
+  }, [selectedNegativeIdByMode]);
 
   
 
@@ -470,7 +482,7 @@ export default function App() {
       }));
       updateUndoState();
     }
-  }, [activeTabId, getHistory, updateUndoState]);
+  }, [activeTabId, getHistory, setTabs, updateUndoState]);
 
   const redo = useCallback(() => {
     const { index, history } = getHistory(activeTabId);
@@ -485,7 +497,7 @@ export default function App() {
       }));
       updateUndoState();
     }
-  }, [activeTabId, getHistory, updateUndoState]);
+  }, [activeTabId, getHistory, setTabs, updateUndoState]);
   
   // Tab Management
   const handleTabAdd = useCallback(() => {
@@ -500,11 +512,11 @@ export default function App() {
       });
     });
     setActiveTabId(newId);
-  }, []);
+  }, [setTabs, setActiveTabId]);
 
   const handleTabChange = useCallback((id: string) => {
     setActiveTabId(id);
-  }, []);
+  }, [setActiveTabId]);
 
   const handleTabClose = useCallback((id: string) => {
     setTabs(prev => {
@@ -530,7 +542,7 @@ export default function App() {
         return { ...t, name: `TAB ${String(normalCount).padStart(2, '0')}` };
       });
     });
-  }, [activeTabId]);
+  }, [activeTabId, setTabs, setActiveTabId]);
 
   const handleTabsClear = useCallback(() => {
     setActivePartId(null);
@@ -540,7 +552,7 @@ export default function App() {
     historyRef.current = {};
     indexRef.current = {};
     updateUndoState();
-  }, [updateUndoState]);
+  }, [setActivePartId, setTabs, setActiveTabId, updateUndoState]);
 
   const handleTabsDeleteBulk = useCallback((idsToDelete: string[]) => {
     if (!idsToDelete || idsToDelete.length === 0) return;
@@ -569,7 +581,7 @@ export default function App() {
         return { ...t, name: `TAB ${String(normalCount).padStart(2, '0')}` };
       });
     });
-  }, [activeTabId]);
+  }, [activeTabId, setActivePartId, setTabs, setActiveTabId]);
 
   const handleTabReorder = useCallback((fromIndex: number, toIndex: number) => {
     if (fromIndex === toIndex) return;
@@ -585,7 +597,7 @@ export default function App() {
         return { ...t, name: `TAB ${String(normalCount).padStart(2, '0')}` };
       });
     });
-  }, []);
+  }, [setTabs]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -619,6 +631,7 @@ export default function App() {
   const [isDataManagementOpen, setIsDataManagementOpen] = useState(() => {
     return safeStorage.getItem('ui_is_data_management_open') === 'true';
   });
+  const [confirmDeleteScope, setConfirmDeleteScope] = useState<'parts' | 'masters' | 'negatives' | 'memos' | null>(null);
 
   useEffect(() => {
     safeStorage.setItem('sidebar_position', sidebarPosition);
@@ -643,22 +656,6 @@ export default function App() {
   const [exportDirectoryName, setExportDirectoryName] = useState<string>('');
   const [iframeWarning, setIframeWarning] = useState(false);
   const [saveSuccessMessage, setSaveSuccessMessage] = useState<string | null>(null);
-  const saveTimerRef = useRef<number | null>(null);
-  const showSaveToast = useCallback((msg: string) => {
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-    }
-    setSaveSuccessMessage(msg);
-    saveTimerRef.current = window.setTimeout(() => {
-      setSaveSuccessMessage(null);
-      saveTimerRef.current = null;
-    }, 2000);
-  }, []);
-  const [pendingOverallImport, setPendingOverallImport] = useState<{
-    parsed: any;
-    filename?: string;
-    summary: OverallImportSummary;
-  } | null>(null);
   const [comparisonImportState, setComparisonImportState] = useState<{
     isOpen: boolean;
     type: 'master' | 'negative' | 'memo';
@@ -675,6 +672,11 @@ export default function App() {
       combos?: any;
       categories?: any;
     };
+  } | null>(null);
+  const [pendingOverallImport, setPendingOverallImport] = useState<{
+    parsed: any;
+    filename?: string;
+    summary: OverallImportSummary;
   } | null>(null);
   const [importErrorMessage, setImportErrorMessage] = useState<string | null>(null);
   useEffect(() => {
@@ -805,8 +807,13 @@ export default function App() {
   }, [sidebarWidth, sidebarPosition]);
 
   useEffect(() => {
-    safeStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  }, [data]);
+    safeStorage.setItem(STORAGE_KEYS.character, JSON.stringify(workspaces.character));
+    safeStorage.setItem(STORAGE_KEYS.object_space, JSON.stringify(workspaces.object_space));
+  }, [workspaces]);
+
+  useEffect(() => {
+    updateUndoState();
+  }, [activeTabId, workspaceMode, updateUndoState]);
 
   const cleanString = (text: string) => {
     if (!autoOptimize || activeTab?.isMemo) return text;
@@ -834,16 +841,16 @@ export default function App() {
       .replace(/[ \t]+$/g, '');
   };
 
+  const otherModeLabel = otherMode === 'character' ? t('workspace_character', lang) : t('workspace_object_space', lang);
 
-  const handleCopyToParts = useCallback((newParts: VariationPart[], newCategories: { name: string, section: number }[]) => {
+  const handleImportLegacyMixerToParts = useCallback((newParts: VariationPart[], newCategories: { name: string, section: number }[]) => {
     let added = 0;
     let skipped = 0;
-    
-    // We can access 'data' directly to calculate skipped/added here before updating state
+    const charParts = workspaces.character.parts;
     const existingPartsSet = new Set(
-      data.parts.map(p => `${p.section}-${p.category}-${p.name}-${p.content}`)
+      charParts.map(p => `${p.section}-${p.category}-${p.name}-${p.content}`)
     );
-    
+
     const uniqueNewParts = newParts.filter(p => {
       const key = `${p.section}-${p.category}-${p.name}-${p.content}`;
       if (existingPartsSet.has(key)) {
@@ -855,15 +862,15 @@ export default function App() {
       return true;
     });
 
-    setData(prev => {
-      const existingCats = new Set((prev.customCategories || []).map(c => `${c.section}-${c.name}`));
-      prev.parts.forEach(p => existingCats.add(`${p.section}-${p.category}`));
-      
-      const additionalCatsUnique: { name: string, section: number }[] = [];
-      const tempSet = new Set(existingCats);
+    setWorkspaces(prev => {
+      const charData = prev.character;
+      const existingCats = new Set((charData.customCategories || []).map(c => `${c.section}-${c.name}`));
+      charData.parts.forEach(p => existingCats.add(`${p.section}-${p.category}`));
+
+      const additionalCatsUnique: { name: string, section: 1 | 2 | 3 | 4 | 5 }[] = [];
       for (const cat of newCategories) {
-        if (!tempSet.has(`${cat.section}-${cat.name}`)) {
-          tempSet.add(`${cat.section}-${cat.name}`);
+        if (!existingCats.has(`${cat.section}-${cat.name}`)) {
+          existingCats.add(`${cat.section}-${cat.name}`);
           additionalCatsUnique.push({ name: cat.name, section: cat.section as 1 | 2 | 3 | 4 | 5 });
         }
       }
@@ -872,14 +879,201 @@ export default function App() {
 
       return {
         ...prev,
-        parts: [...uniqueNewParts, ...prev.parts],
-        customCategories: [...(prev.customCategories || []), ...additionalCatsUnique]
+        character: {
+          ...charData,
+          parts: [...uniqueNewParts, ...charData.parts],
+          customCategories: [...(charData.customCategories || []), ...additionalCatsUnique],
+        }
       };
     });
 
-    window.dispatchEvent(new CustomEvent('PARTS_COPIED', { detail: { added, skipped } }));
-    showToast(lang === 'en' ? 'Copied to Parts' : 'パーツへコピーしました');
-  }, [data.parts, data.customCategories, showToast, lang]);
+    showToast(
+      lang === 'en'
+        ? `Imported ${added} legacy mixer items to Parts (${skipped} skipped)`
+        : `旧ミキサーから ${added}件をパーツへ取り込みました（重複スキップ: ${skipped}件）`
+    );
+  }, [workspaces.character.parts, showToast, lang]);
+
+  const handleMovePartsToOtherMode = useCallback((partIds: string[], targetSection: number) => {
+    if (!partIds || partIds.length === 0) return;
+    const idSet = new Set(partIds);
+    const movedParts = workspaces[workspaceMode].parts.filter(p => idSet.has(p.id));
+    if (movedParts.length === 0) return;
+
+    const targetSec = ([1, 2, 3, 4].includes(targetSection) ? targetSection : 5) as 1 | 2 | 3 | 4 | 5;
+
+    setWorkspaces(prev => {
+      const sourceData = prev[workspaceMode];
+      const destData = prev[otherMode];
+
+      const remainingParts = sourceData.parts.filter(p => !idSet.has(p.id));
+      const reassignedParts = movedParts.map(p => ({ ...p, section: targetSec }));
+
+      const destCats = [...(destData.customCategories || [])];
+      const existingDestKeys = new Set([
+        ...destCats.map(c => `${c.section}:::${c.name}`),
+        ...destData.parts.map(p => `${[1, 2, 3, 4].includes(p.section) ? p.section : 5}:::${p.category}`),
+      ]);
+      reassignedParts.forEach(p => {
+        const key = `${targetSec}:::${p.category}`;
+        if (!existingDestKeys.has(key)) {
+          existingDestKeys.add(key);
+          destCats.push({ name: p.category, section: targetSec });
+        }
+      });
+
+      return {
+        ...prev,
+        [workspaceMode]: { ...sourceData, parts: remainingParts },
+        [otherMode]: {
+          ...destData,
+          parts: [...reassignedParts, ...destData.parts],
+          customCategories: destCats,
+        },
+      };
+    });
+
+    if (activePartId && idSet.has(activePartId)) {
+      setActivePartId(null);
+    }
+
+    showToast(
+      lang === 'en'
+        ? `Moved ${movedParts.length} parts to ${otherModeLabel}`
+        : `${movedParts.length}件のパーツを「${otherModeLabel}」へ移動しました`
+    );
+  }, [workspaces, workspaceMode, otherMode, otherModeLabel, activePartId, setActivePartId, showToast, lang]);
+
+  const handleMoveCategoriesToOtherMode = useCallback((items: { section: number; name: string }[]) => {
+    if (!items || items.length === 0) return;
+    const getEffSec = (s: number) => ([1, 2, 3, 4].includes(s) ? s : 5);
+    const keySet = new Set(items.map(i => `${getEffSec(i.section)}:::${i.name}`));
+
+    const sourceDataSnapshot = workspaces[workspaceMode];
+    const movedParts = sourceDataSnapshot.parts.filter(p => keySet.has(`${getEffSec(p.section)}:::${p.category}`));
+
+    setWorkspaces(prev => {
+      const sourceData = prev[workspaceMode];
+      const destData = prev[otherMode];
+
+      const remainingParts = sourceData.parts.filter(p => !keySet.has(`${getEffSec(p.section)}:::${p.category}`));
+      const remainingCats = (sourceData.customCategories || []).filter(c => !keySet.has(`${getEffSec(c.section)}:::${c.name}`));
+
+      const destCats = [...(destData.customCategories || [])];
+      const existingDestKeys = new Set([
+        ...destCats.map(c => `${getEffSec(c.section)}:::${c.name}`),
+        ...destData.parts.map(p => `${getEffSec(p.section)}:::${p.category}`),
+      ]);
+      items.forEach(item => {
+        const effSec = getEffSec(item.section) as 1 | 2 | 3 | 4 | 5;
+        const key = `${effSec}:::${item.name}`;
+        if (!existingDestKeys.has(key)) {
+          existingDestKeys.add(key);
+          destCats.push({ name: item.name, section: effSec });
+        }
+      });
+
+      const normalizedMovedParts = movedParts.map(p => ({
+        ...p,
+        section: getEffSec(p.section) as 1 | 2 | 3 | 4 | 5,
+      }));
+
+      return {
+        ...prev,
+        [workspaceMode]: {
+          ...sourceData,
+          parts: remainingParts,
+          customCategories: remainingCats,
+        },
+        [otherMode]: {
+          ...destData,
+          parts: [...normalizedMovedParts, ...destData.parts],
+          customCategories: destCats,
+        },
+      };
+    });
+
+    if (activePartId && movedParts.some(p => p.id === activePartId)) {
+      setActivePartId(null);
+    }
+
+    showToast(
+      lang === 'en'
+        ? `Moved ${items.length} categories (${movedParts.length} parts) to ${otherModeLabel}`
+        : `${items.length}件のカテゴリー（パーツ ${movedParts.length}件）を「${otherModeLabel}」へ移動しました`
+    );
+  }, [workspaces, workspaceMode, otherMode, otherModeLabel, activePartId, setActivePartId, showToast, lang]);
+
+  const handleMoveMasterOrNegativeToOtherMode = useCallback((ids: string[], type: 'master' | 'negative') => {
+    if (!ids || ids.length === 0) return;
+    const idSet = new Set(ids);
+    const key = type === 'master' ? 'masters' : 'negatives';
+    const sourceList = workspaces[workspaceMode][key] || [];
+    const movedItems = sourceList.filter(item => idSet.has(item.id));
+    if (movedItems.length === 0) return;
+
+    setWorkspaces(prev => {
+      const sourceData = prev[workspaceMode];
+      const destData = prev[otherMode];
+      return {
+        ...prev,
+        [workspaceMode]: {
+          ...sourceData,
+          [key]: (sourceData[key] || []).filter(item => !idSet.has(item.id)),
+        },
+        [otherMode]: {
+          ...destData,
+          [key]: [...movedItems, ...(destData[key] || [])],
+        },
+      };
+    });
+
+    if (type === 'master' && selectedMasterId && idSet.has(selectedMasterId)) {
+      setSelectedMasterId(null);
+    }
+    if (type === 'negative' && selectedNegativeId && idSet.has(selectedNegativeId)) {
+      setSelectedNegativeId(null);
+    }
+
+    showToast(
+      lang === 'en'
+        ? `Moved ${movedItems.length} items to ${otherModeLabel}`
+        : `${movedItems.length}件のデータを「${otherModeLabel}」へ移動しました`
+    );
+  }, [workspaces, workspaceMode, otherMode, otherModeLabel, selectedMasterId, selectedNegativeId, setSelectedMasterId, setSelectedNegativeId, showToast, lang]);
+
+  const handleMoveMemosToOtherMode = useCallback((ids: string[]) => {
+    if (!ids || ids.length === 0) return;
+    const idSet = new Set(ids);
+    const movedMemos = (workspaces[workspaceMode].memos || []).filter(m => idSet.has(m.id));
+    if (movedMemos.length === 0) return;
+
+    setWorkspaces(prev => {
+      const sourceData = prev[workspaceMode];
+      const destData = prev[otherMode];
+      return {
+        ...prev,
+        [workspaceMode]: {
+          ...sourceData,
+          memos: (sourceData.memos || []).filter(m => !idSet.has(m.id)),
+        },
+        [otherMode]: {
+          ...destData,
+          memos: [...movedMemos, ...(destData.memos || [])],
+        },
+      };
+    });
+
+    if (selectedMemoId && idSet.has(selectedMemoId)) {
+      setSelectedMemoId(null);
+    }
+
+    showToast(
+      lang === 'en'
+        ? `Moved ${movedMemos.length} memos to ${otherModeLabel}`
+        : `${movedMemos.length}件のメモを「${otherModeLabel}」へ移動しました`
+    );
+  }, [workspaces, workspaceMode, otherMode, otherModeLabel, selectedMemoId, setSelectedMemoId, showToast, lang]);
 
   const handleMixAttributes = useCallback((posStr: string, negStr: string, targetToReplace?: string) => {
     const escapeRegExp = (string: string) => {
@@ -1145,7 +1339,6 @@ export default function App() {
   const handleAddMaster = (name: string = 'NEW_MASTER', content: string = '', negativeContent?: string) => {
     const newMaster: MasterPrompt = { id: `m_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`, name, content, negativeContent };
     setData(prev => ({ ...prev, masters: [newMaster, ...prev.masters] }));
-    showSaveToast("セーブ完了！");
   };
 
   const handleUpdateNegative = (id: string, updates: Partial<MasterPrompt>) => {
@@ -1176,90 +1369,44 @@ export default function App() {
   const handleAddNegative = (name: string = 'NEW_NEGATIVE', content: string = '') => {
     const newNegative: MasterPrompt = { id: `n_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`, name, content };
     setData(prev => ({ ...prev, negatives: [newNegative, ...(prev.negatives || [])] }));
-    showSaveToast("セーブ完了！");
   };
 
-  const [sectionOrder, setSectionOrder] = useState<number[]>(() => {
-    try {
-      const saved = safeStorage.getItem('variation_section_order');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch(e) {}
-    return [1, 2, 3, 4, 5];
-  });
+  const [sectionOrderByMode, setSectionOrderByMode] = useState<Record<WorkspaceMode, number[]>>(() => ({
+    character: loadSectionOrderForMode('character'),
+    object_space: loadSectionOrderForMode('object_space'),
+  }));
 
   useEffect(() => {
-    const handleSectionOrderUpdate = () => {
-      try {
-        const saved = safeStorage.getItem('variation_section_order');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setSectionOrder(parsed);
-          }
-        }
-      } catch(e) {}
-    };
-    window.addEventListener('variation_section_order_updated', handleSectionOrderUpdate);
-    window.addEventListener('attributeMixerDataImported', handleSectionOrderUpdate);
-    return () => {
-      window.removeEventListener('variation_section_order_updated', handleSectionOrderUpdate);
-      window.removeEventListener('attributeMixerDataImported', handleSectionOrderUpdate);
-    };
-  }, []);
+    safeStorage.setItem(SECTION_ORDER_STORAGE_KEYS.character, JSON.stringify(sectionOrderByMode.character));
+    safeStorage.setItem(SECTION_ORDER_STORAGE_KEYS.object_space, JSON.stringify(sectionOrderByMode.object_space));
+  }, [sectionOrderByMode]);
+
+  const sectionOrder = sectionOrderByMode[workspaceMode];
+  const handleChangeSectionOrder = useCallback((nextOrder: number[]) => {
+    setSectionOrderByMode(prev => ({ ...prev, [workspaceMode]: nextOrder }));
+  }, [workspaceMode]);
+
+  const [mixerCombinationsByMode, setMixerCombinationsByMode] = useState<Record<WorkspaceMode, MixerCombination[]>>(() => ({
+    character: loadMixerCombinationsForMode('character'),
+    object_space: loadMixerCombinationsForMode('object_space'),
+  }));
+
+  useEffect(() => {
+    safeStorage.setItem(MIXER_COMBOS_STORAGE_KEYS.character, JSON.stringify(mixerCombinationsByMode.character));
+    safeStorage.setItem(MIXER_COMBOS_STORAGE_KEYS.object_space, JSON.stringify(mixerCombinationsByMode.object_space));
+  }, [mixerCombinationsByMode]);
+
+  const mixerCombinations = mixerCombinationsByMode[workspaceMode];
+  const handleUpdateMixerCombinations = useCallback((updater: MixerCombination[] | ((prev: MixerCombination[]) => MixerCombination[])) => {
+    setMixerCombinationsByMode(prev => ({
+      ...prev,
+      [workspaceMode]: typeof updater === 'function' ? updater(prev[workspaceMode]) : updater,
+    }));
+  }, [workspaceMode]);
 
   const uniqueCategories = useMemo(() => {
     return getOrderedCategories(data.parts, data.customCategories, sectionOrder);
   }, [data.parts, data.customCategories, sectionOrder]);
-
-
-  const handleCopyToMixer = (categoryId: string, title: string, content: string, items?: {name: string, content: string}[]) => {
-    showToast(lang === 'en' ? 'Copied to Prompt Mixer' : 'プロンプトミキサーへコピーしました');
-    const savedPresetsStr = safeStorage.getItem('attribute_mixer_custom_presets_v7') || safeStorage.getItem('attribute_mixer_custom_presets_v6') || safeStorage.getItem('attribute_mixer_custom_presets_v5') || safeStorage.getItem('attribute_mixer_custom_presets_v4') || safeStorage.getItem('attribute_mixer_custom_presets_v3') || safeStorage.getItem('attribute_mixer_custom_presets_v2') || safeStorage.getItem('attribute_mixer_custom_presets_v1') || safeStorage.getItem('attribute_mixer_custom_presets');
-    
-    let currentPresets: any = {};
-    if (savedPresetsStr) {
-      try {
-        currentPresets = JSON.parse(savedPresetsStr);
-      } catch(e) {}
-    }
-    
-    if (!currentPresets[categoryId]) {
-      currentPresets[categoryId] = [{ label: 'Select...', value: '' }];
-    }
-    
-    let addedCount = 0;
-    if (items && items.length > 0) {
-      items.forEach(item => {
-        if (item.name && item.content) {
-          // Check if it already exists
-          const exists = currentPresets[categoryId].some((p: any) => p.label === item.name && p.value === item.content);
-          if (!exists) {
-            currentPresets[categoryId].push({ label: item.name, value: item.content });
-            addedCount++;
-          }
-        }
-      });
-    } else if (title && content) {
-      const exists = currentPresets[categoryId].some((p: any) => p.label === title && p.value === content);
-      if (!exists) {
-        currentPresets[categoryId].push({ label: title, value: content });
-        addedCount++;
-      }
-    }
-    
-    safeStorage.setItem('attribute_mixer_custom_presets_v7', JSON.stringify(currentPresets));
-    window.dispatchEvent(new Event('mixer_presets_updated')); // Re-render AttributeMixer if it's listening
-    setSaveMasterFromPartData(null); // Close modal
-    
-    if (addedCount > 0) {
-      alert(lang === 'en' ? `${addedCount} items copied to Prompt Mixer` : `プロンプトミキサーに${addedCount}件コピーしました`);
-    } else {
-      alert(lang === 'en' ? `Items already exist in Prompt Mixer` : `すでにプロンプトミキサーに存在します`);
-    }
-  };
 
   const handleSaveAsMaster = (name: string, content: string, isNegative: boolean, negativeContent?: string, isUpdate?: boolean) => {
     showToast(lang === 'en' ? 'Copied to Master Prompts' : 'マスタープロンプトへコピーしました');
@@ -1573,11 +1720,7 @@ export default function App() {
         ...targetSectionOrder.map(name => ({ name, section: targetSection as 1 | 2 | 3 | 4 | 5 }))
       ];
 
-      return {
-        ...prev,
-        parts: newParts,
-        customCategories: newCustomCategories
-      };
+      return { ...prev, parts: newParts, customCategories: newCustomCategories };
     });
   };
 
@@ -1586,7 +1729,6 @@ export default function App() {
   const handleAddPart = (category: string, section: number, name: string = 'NEW_PART', content: string = '') => {
     const newPart: VariationPart = { id: `p_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`, name, content, category, section: section as 1 | 2 | 3 | 4 | 5, isPinned: false };
     setData(prev => ({ ...prev, parts: [newPart, ...prev.parts] }));
-    showSaveToast("セーブ完了！");
   };
 
   const handleReorderMasters = (startIndex: number, endIndex: number) => {
@@ -1615,7 +1757,97 @@ export default function App() {
 
 
 
-  const applyOverallImport = useCallback((parsed: any, filename?: string, options?: { includeTabs?: boolean; isAutoLoad?: boolean }) => {
+  const normalizeAppDataBlock = (rawBlock: any): {
+    masters: MasterPrompt[] | null;
+    negatives: MasterPrompt[] | null;
+    memos: MasterPrompt[] | null;
+    parts: VariationPart[] | null;
+    customCategories: { name: string; section: 1 | 2 | 3 | 4 | 5 }[] | null;
+    customSectionNames: Record<number, string> | null;
+    hasData: boolean;
+  } => {
+    if (!rawBlock || typeof rawBlock !== 'object') {
+      return { masters: null, negatives: null, memos: null, parts: null, customCategories: null, customSectionNames: null, hasData: false };
+    }
+    const rawMasters = rawBlock.masters || rawBlock.masterPrompts || rawBlock.master || rawBlock.prompts || rawBlock.positivePrompts;
+    const rawNegatives = rawBlock.negatives || rawBlock.negativePrompts || rawBlock.negative || rawBlock.neg;
+    const rawMemos = rawBlock.memos || rawBlock.promptMemos || rawBlock.memoList || rawBlock.memo || rawBlock.notes;
+    const rawParts = rawBlock.parts || rawBlock.variationParts || rawBlock.partList;
+    const rawCustomCats =
+      rawBlock.customCategories ||
+      (Array.isArray(rawBlock.categories) && rawBlock.categories.every((c: any) => c && typeof c.name === 'string' && c.url === undefined && c.href === undefined && !Array.isArray(c.links) && !Array.isArray(c.bookmarks))
+        ? rawBlock.categories
+        : undefined);
+    const rawSectionNames = rawBlock.customSectionNames || rawBlock.sectionNames;
+
+    let hasData = false;
+    let masters: MasterPrompt[] | null = null;
+    if (Array.isArray(rawMasters)) {
+      if (rawMasters.length > 0) hasData = true;
+      masters = rawMasters.map((m: any, idx: number) => ({
+        id: String(m.id || `m_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 6)}`),
+        name: String(m.name || m.title || `Master ${idx + 1}`),
+        content: String(m.content || m.value || m.prompt || ''),
+        negativeContent: m.negativeContent !== undefined ? String(m.negativeContent) : (m.neg !== undefined ? String(m.neg) : (m.negative !== undefined ? String(m.negative) : undefined)),
+        mark: m.mark
+      }));
+    }
+
+    let negatives: MasterPrompt[] | null = null;
+    if (Array.isArray(rawNegatives)) {
+      if (rawNegatives.length > 0) hasData = true;
+      negatives = rawNegatives.map((n: any, idx: number) => ({
+        id: String(n.id || `n_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 6)}`),
+        name: String(n.name || n.title || `Negative ${idx + 1}`),
+        content: String(n.content || n.value || n.prompt || ''),
+        mark: n.mark
+      }));
+    }
+
+    let memos: MasterPrompt[] | null = null;
+    if (Array.isArray(rawMemos)) {
+      if (rawMemos.length > 0) hasData = true;
+      memos = rawMemos.map((memo: any, idx: number) => ({
+        id: String(memo.id || `memo_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 6)}`),
+        name: String(memo.name || memo.title || `Memo ${idx + 1}`),
+        content: String(memo.content || memo.value || memo.text || memo.prompt || ''),
+        mark: memo.mark
+      }));
+    }
+
+    let parts: VariationPart[] | null = null;
+    if (Array.isArray(rawParts)) {
+      if (rawParts.length > 0) hasData = true;
+      parts = rawParts.map((p: any, idx: number) => ({
+        id: String(p.id || `p_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 6)}`),
+        section: (Number(p.section) || 1) as 1 | 2 | 3 | 4 | 5,
+        category: String(p.category || 'General'),
+        name: String(p.name || p.title || `Part ${idx + 1}`),
+        content: String(p.content || p.value || ''),
+        isPinned: Boolean(p.isPinned),
+        isNegative: Boolean(p.isNegative)
+      }));
+    }
+
+    let customCategories: { name: string; section: 1 | 2 | 3 | 4 | 5 }[] | null = null;
+    if (Array.isArray(rawCustomCats)) {
+      if (rawCustomCats.length > 0) hasData = true;
+      customCategories = rawCustomCats.map((c: any) => ({
+        name: String(c.name || c.category || ''),
+        section: (Number(c.section) || 1) as 1 | 2 | 3 | 4 | 5
+      })).filter(c => c.name.trim().length > 0);
+    }
+
+    let customSectionNames: Record<number, string> | null = null;
+    if (rawSectionNames && typeof rawSectionNames === 'object') {
+      if (Object.keys(rawSectionNames).length > 0) hasData = true;
+      customSectionNames = rawSectionNames;
+    }
+
+    return { masters, negatives, memos, parts, customCategories, customSectionNames, hasData };
+  };
+
+  const applyOverallImport = useCallback((parsed: any, filename?: string, options?: { includeTabs?: boolean }) => {
     try {
       const detectedExternal = detectExternalToolImport(parsed, filename, lang);
       if (detectedExternal) {
@@ -1629,136 +1861,151 @@ export default function App() {
 
       const root = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
 
-      // Extract raw arrays from possible naming variants
-      const rawMasters = root.masters || root.masterPrompts || root.master || root.prompts || root.positivePrompts;
-      const rawNegatives = root.negatives || root.negativePrompts || root.negative || root.neg;
-      const rawMemos = root.memos || root.promptMemos || root.memoList || root.memo || root.notes;
-      const rawParts = root.parts || root.variationParts || root.partList;
-      const rawCustomCats =
-        root.customCategories ||
-        (Array.isArray(root.categories) && root.categories.every((c: any) => c && typeof c.name === 'string' && c.url === undefined && c.href === undefined && !Array.isArray(c.links) && !Array.isArray(c.bookmarks))
-          ? root.categories
-          : undefined);
-      const rawSectionNames = root.customSectionNames || root.sectionNames;
+      // Dual-workspace overall backup format
+      if (root.workspaces && (root.workspaces.character || root.workspaces.object_space)) {
+        const charNorm = normalizeAppDataBlock(root.workspaces.character);
+        const objNorm = normalizeAppDataBlock(root.workspaces.object_space);
 
-      let hasAnyData = false;
-
-      let normalizedMasters: MasterPrompt[] | null = null;
-      if (Array.isArray(rawMasters) && rawMasters.length > 0) {
-        hasAnyData = true;
-        normalizedMasters = rawMasters.map((m: any, idx: number) => ({
-          id: String(m.id || `m_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 6)}`),
-          name: String(m.name || m.title || `Master ${idx + 1}`),
-          content: String(m.content || m.value || m.prompt || ''),
-          negativeContent: m.negativeContent !== undefined ? String(m.negativeContent) : (m.neg !== undefined ? String(m.neg) : (m.negative !== undefined ? String(m.negative) : undefined)),
-          mark: m.mark
+        setWorkspaces(prev => ({
+          character: {
+            ...prev.character,
+            masters: charNorm.masters !== null ? charNorm.masters : prev.character.masters,
+            negatives: charNorm.negatives !== null ? charNorm.negatives : (prev.character.negatives || []),
+            memos: charNorm.memos !== null ? charNorm.memos : (prev.character.memos || []),
+            parts: charNorm.parts !== null ? charNorm.parts : prev.character.parts,
+            customCategories: charNorm.customCategories !== null ? charNorm.customCategories : (prev.character.customCategories || []),
+            customSectionNames: charNorm.customSectionNames !== null ? charNorm.customSectionNames : (prev.character.customSectionNames || {}),
+          },
+          object_space: {
+            ...prev.object_space,
+            masters: objNorm.masters !== null ? objNorm.masters : prev.object_space.masters,
+            negatives: objNorm.negatives !== null ? objNorm.negatives : (prev.object_space.negatives || []),
+            memos: objNorm.memos !== null ? objNorm.memos : (prev.object_space.memos || []),
+            parts: objNorm.parts !== null ? objNorm.parts : prev.object_space.parts,
+            customCategories: objNorm.customCategories !== null ? objNorm.customCategories : (prev.object_space.customCategories || []),
+            customSectionNames: objNorm.customSectionNames !== null ? objNorm.customSectionNames : (prev.object_space.customSectionNames || {}),
+          },
         }));
+
+        if (root.sectionOrderByMode && typeof root.sectionOrderByMode === 'object') {
+          setSectionOrderByMode(prev => ({
+            character: Array.isArray(root.sectionOrderByMode.character) ? root.sectionOrderByMode.character : prev.character,
+            object_space: Array.isArray(root.sectionOrderByMode.object_space) ? root.sectionOrderByMode.object_space : prev.object_space,
+          }));
+        }
+
+        if (root.mixerCombinationsByMode && typeof root.mixerCombinationsByMode === 'object') {
+          setMixerCombinationsByMode(prev => ({
+            character: Array.isArray(root.mixerCombinationsByMode.character) ? root.mixerCombinationsByMode.character : prev.character,
+            object_space: Array.isArray(root.mixerCombinationsByMode.object_space) ? root.mixerCombinationsByMode.object_space : prev.object_space,
+          }));
+        }
+
+        if (options?.includeTabs && root.editorTabsByMode && typeof root.editorTabsByMode === 'object') {
+          const nextCharTabs = Array.isArray(root.editorTabsByMode.character) && root.editorTabsByMode.character.length > 0
+            ? normalizeLoadedTabs(root.editorTabsByMode.character, 'character')
+            : tabsByMode.character;
+          const nextObjTabs = Array.isArray(root.editorTabsByMode.object_space) && root.editorTabsByMode.object_space.length > 0
+            ? normalizeLoadedTabs(root.editorTabsByMode.object_space, 'object_space')
+            : tabsByMode.object_space;
+          setTabsByMode({ character: nextCharTabs, object_space: nextObjTabs });
+          setActiveTabIdByMode({
+            character: nextCharTabs[0].id,
+            object_space: nextObjTabs[0].id,
+          });
+        }
+
+        setSelectedMasterIdByMode({
+          character: charNorm.masters && charNorm.masters.length > 0 ? charNorm.masters[0].id : null,
+          object_space: objNorm.masters && objNorm.masters.length > 0 ? objNorm.masters[0].id : null,
+        });
+        setSelectedNegativeIdByMode({
+          character: charNorm.negatives && charNorm.negatives.length > 0 ? charNorm.negatives[0].id : null,
+          object_space: objNorm.negatives && objNorm.negatives.length > 0 ? objNorm.negatives[0].id : null,
+        });
+        setSelectedMemoIdByMode({
+          character: charNorm.memos && charNorm.memos.length > 0 ? charNorm.memos[0].id : null,
+          object_space: objNorm.memos && objNorm.memos.length > 0 ? objNorm.memos[0].id : null,
+        });
+
+        const msg = filename
+          ? `Resumed from ${filename}`
+          : (lang === 'en' ? 'Overall Import completed!' : '両モード全体のインポートが完了しました！');
+        setSaveSuccessMessage(msg);
+        setTimeout(() => setSaveSuccessMessage(null), 3000);
+        return true;
       }
 
-      let normalizedNegatives: MasterPrompt[] | null = null;
-      if (Array.isArray(rawNegatives) && rawNegatives.length > 0) {
-        hasAnyData = true;
-        normalizedNegatives = rawNegatives.map((n: any, idx: number) => ({
-          id: String(n.id || `n_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 6)}`),
-          name: String(n.name || n.title || `Negative ${idx + 1}`),
-          content: String(n.content || n.value || n.prompt || ''),
-          mark: n.mark
-        }));
-      }
-
-      let normalizedMemos: MasterPrompt[] | null = null;
-      if (Array.isArray(rawMemos) && rawMemos.length > 0) {
-        hasAnyData = true;
-        normalizedMemos = rawMemos.map((memo: any, idx: number) => ({
-          id: String(memo.id || `memo_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 6)}`),
-          name: String(memo.name || memo.title || `Memo ${idx + 1}`),
-          content: String(memo.content || memo.value || memo.text || memo.prompt || ''),
-          mark: memo.mark
-        }));
-      }
-
-      let normalizedParts: VariationPart[] | null = null;
-      if (Array.isArray(rawParts) && rawParts.length > 0) {
-        hasAnyData = true;
-        normalizedParts = rawParts.map((p: any, idx: number) => ({
-          id: String(p.id || `p_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 6)}`),
-          section: (Number(p.section) || 1) as 1 | 2 | 3 | 4 | 5,
-          category: String(p.category || 'General'),
-          name: String(p.name || p.title || `Part ${idx + 1}`),
-          content: String(p.content || p.value || ''),
-          isPinned: Boolean(p.isPinned),
-          isNegative: Boolean(p.isNegative)
-        }));
-      }
-
-      let normalizedCustomCategories: { name: string, section: 1 | 2 | 3 | 4 | 5 }[] | null = null;
-      if (Array.isArray(rawCustomCats) && rawCustomCats.length > 0) {
-        hasAnyData = true;
-        normalizedCustomCategories = rawCustomCats.map((c: any) => ({
-          name: String(c.name || c.category || ''),
-          section: (Number(c.section) || 1) as 1 | 2 | 3 | 4 | 5
-        })).filter(c => c.name.trim().length > 0);
-      }
-
-      let normalizedSectionNames: Record<number, string> | null = null;
-      if (rawSectionNames && typeof rawSectionNames === 'object') {
-        hasAnyData = true;
-        normalizedSectionNames = rawSectionNames;
-      }
-
+      // Single-mode or legacy backup -> apply into currently active workspaceMode
+      const norm = normalizeAppDataBlock(root);
       const mixerPresets = root.attributeMixerPresets || root.mixerPresets || root.presets;
-      const mixerCombos = root.attributeMixerCombos || root.mixerCombos || root.combos || root.combinations;
+      const mixerCombos = root.mixerCombinations || root.attributeMixerCombos || root.mixerCombos || root.combos || root.combinations;
       const mixerCategories = root.attributeMixerCategories || root.mixerCategories;
       const tabsData = root.uiEditorTabs || root.tabs;
-      const sectionOrder = root.variationSectionOrder || root.sectionOrder;
+      const incomingSectionOrder = root.variationSectionOrder || root.sectionOrder;
 
-      if (mixerPresets || mixerCombos || mixerCategories || tabsData || sectionOrder) {
-        hasAnyData = true;
-      }
+      const hasAnyData =
+        norm.hasData ||
+        Boolean(mixerPresets || mixerCombos || mixerCategories || tabsData || incomingSectionOrder);
 
       if (!hasAnyData) {
         alert(lang === 'en' ? 'No recognized data found in JSON file.' : '有効なデータが見つかりませんでした。');
         return false;
       }
 
-      // Update App Data State
       setData(prev => ({
         ...prev,
-        masters: normalizedMasters !== null ? normalizedMasters : prev.masters,
-        negatives: normalizedNegatives !== null ? normalizedNegatives : (prev.negatives || []),
-        memos: normalizedMemos !== null ? normalizedMemos : (prev.memos || []),
-        parts: normalizedParts !== null ? normalizedParts : prev.parts,
-        customCategories: normalizedCustomCategories !== null ? normalizedCustomCategories : (prev.customCategories || []),
-        customSectionNames: normalizedSectionNames !== null ? normalizedSectionNames : (prev.customSectionNames || {})
+        masters: norm.masters !== null ? norm.masters : prev.masters,
+        negatives: norm.negatives !== null ? norm.negatives : (prev.negatives || []),
+        memos: norm.memos !== null ? norm.memos : (prev.memos || []),
+        parts: norm.parts !== null ? norm.parts : prev.parts,
+        customCategories: norm.customCategories !== null ? norm.customCategories : (prev.customCategories || []),
+        customSectionNames: norm.customSectionNames !== null ? norm.customSectionNames : (prev.customSectionNames || {})
       }));
 
-      // Update mixer storage with timestamp protection & smart merge
-      mergeMixerData(parsed, options?.isAutoLoad ?? false);
+      // Preserve legacy mixer storage keys if importing an older backup so user can convert via banner
+      if (mixerCategories) {
+        const catData = typeof mixerCategories === 'string' ? mixerCategories : JSON.stringify(mixerCategories);
+        safeStorage.setItem('attribute_mixer_categories_v2', catData);
+      }
+      if (mixerPresets) {
+        const presetData = typeof mixerPresets === 'string' ? mixerPresets : JSON.stringify(mixerPresets);
+        safeStorage.setItem('attribute_mixer_custom_presets_v7', presetData);
+      }
+
+      // Unified mixer combinations
+      if (Array.isArray(root.mixerCombinations)) {
+        handleUpdateMixerCombinations(root.mixerCombinations);
+      } else if (mixerCombos) {
+        const comboData = typeof mixerCombos === 'string' ? mixerCombos : JSON.stringify(mixerCombos);
+        safeStorage.setItem('attribute_mixer_combinations_v1', comboData);
+      }
+
+      if (Array.isArray(incomingSectionOrder) && incomingSectionOrder.length > 0) {
+        handleChangeSectionOrder(incomingSectionOrder.map(Number));
+      }
 
       if (options?.includeTabs && tabsData && Array.isArray(tabsData) && tabsData.length > 0) {
-        setTabs(tabsData);
-        setActiveTabId(tabsData[0].id);
-        safeStorage.setItem('ui_editor_tabs', JSON.stringify(tabsData));
-        safeStorage.setItem('ui_active_tab_id', tabsData[0].id);
+        const normalizedTabs = normalizeLoadedTabs(tabsData, workspaceMode);
+        setTabs(normalizedTabs);
+        setActiveTabId(normalizedTabs[0].id);
       }
 
-      if (normalizedMasters && normalizedMasters.length > 0) {
-        setSelectedMasterId(normalizedMasters[0].id);
+      if (norm.masters && norm.masters.length > 0) {
+        setSelectedMasterId(norm.masters[0].id);
       }
-      if (normalizedNegatives && normalizedNegatives.length > 0) {
-        setSelectedNegativeId(normalizedNegatives[0].id);
+      if (norm.negatives && norm.negatives.length > 0) {
+        setSelectedNegativeId(norm.negatives[0].id);
       }
-      if (normalizedMemos && normalizedMemos.length > 0) {
-        setSelectedMemoId(normalizedMemos[0].id);
+      if (norm.memos && norm.memos.length > 0) {
+        setSelectedMemoId(norm.memos[0].id);
       }
 
       window.dispatchEvent(new Event('attributeMixerDataImported'));
-      window.dispatchEvent(new Event('mixer_presets_updated'));
-      window.dispatchEvent(new Event('mixer_categories_updated'));
 
-      const msg = filename 
-        ? `Resumed from ${filename}` 
-        : (lang === 'en' ? 'Overall Import completed!' : '全体のインポートが完了しました！');
+      const msg = filename
+        ? `Resumed from ${filename}`
+        : (lang === 'en' ? 'Import completed!' : 'インポートが完了しました！');
       setSaveSuccessMessage(msg);
       setTimeout(() => setSaveSuccessMessage(null), 3000);
       return true;
@@ -1767,7 +2014,7 @@ export default function App() {
       alert(lang === 'en' ? 'Failed to parse overall JSON file.' : 'JSONファイルの解析に失敗しました。');
       return false;
     }
-  }, [lang, setSaveSuccessMessage]);
+  }, [lang, workspaceMode, tabsByMode, setData, setTabs, setActiveTabId, setSelectedMasterId, setSelectedNegativeId, setSelectedMemoId, handleUpdateMixerCombinations, handleChangeSectionOrder]);
 
   const prepareOverallImport = useCallback((parsed: any, filename?: string) => {
     try {
@@ -1782,6 +2029,40 @@ export default function App() {
       }
 
       const root = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
+
+      if (root.workspaces && (root.workspaces.character || root.workspaces.object_space)) {
+        const countBlock = (block: any, tabsList: any): WorkspaceSummaryCounts => ({
+          mastersCount: Array.isArray(block?.masters) ? block.masters.length : 0,
+          negativesCount: Array.isArray(block?.negatives) ? block.negatives.length : 0,
+          memosCount: Array.isArray(block?.memos) ? block.memos.length : 0,
+          partsCount: Array.isArray(block?.parts) ? block.parts.length : 0,
+          tabsCount: Array.isArray(tabsList) ? tabsList.length : 0,
+        });
+        const charSum = countBlock(root.workspaces.character, root.editorTabsByMode?.character);
+        const objSum = countBlock(root.workspaces.object_space, root.editorTabsByMode?.object_space);
+        const totalTabs = charSum.tabsCount + objSum.tabsCount;
+
+        setPendingOverallImport({
+          parsed,
+          filename,
+          summary: {
+            filename,
+            exportDate: typeof parsed.exportDate === 'string' ? parsed.exportDate : undefined,
+            isDualWorkspace: true,
+            activeMode: workspaceMode,
+            mastersCount: charSum.mastersCount + objSum.mastersCount,
+            negativesCount: charSum.negativesCount + objSum.negativesCount,
+            memosCount: charSum.memosCount + objSum.memosCount,
+            partsCount: charSum.partsCount + objSum.partsCount,
+            hasMixer: Boolean(root.mixerCombinationsByMode),
+            tabsCount: totalTabs,
+            characterSummary: charSum,
+            objectSpaceSummary: objSum,
+          },
+        });
+        return;
+      }
+
       const rawMasters = root.masters || root.masterPrompts || root.master || root.prompts || root.positivePrompts;
       const rawNegatives = root.negatives || root.negativePrompts || root.negative || root.neg;
       const rawMemos = root.memos || root.promptMemos || root.memoList || root.memo || root.notes;
@@ -1794,10 +2075,10 @@ export default function App() {
       const rawSectionNames = root.customSectionNames || root.sectionNames;
 
       const mixerPresets = root.attributeMixerPresets || root.mixerPresets || root.presets;
-      const mixerCombos = root.attributeMixerCombos || root.mixerCombos || root.combos || root.combinations;
+      const mixerCombos = root.mixerCombinations || root.attributeMixerCombos || root.mixerCombos || root.combos || root.combinations;
       const mixerCategories = root.attributeMixerCategories || root.mixerCategories;
       const tabsData = root.uiEditorTabs || root.tabs;
-      const sectionOrder = root.variationSectionOrder || root.sectionOrder;
+      const incomingSectionOrder = root.variationSectionOrder || root.sectionOrder;
 
       const mastersCount = Array.isArray(rawMasters) ? rawMasters.length : 0;
       const negativesCount = Array.isArray(rawNegatives) ? rawNegatives.length : 0;
@@ -1815,19 +2096,27 @@ export default function App() {
         Boolean(rawSectionNames && typeof rawSectionNames === 'object') ||
         hasMixer ||
         tabsCount > 0 ||
-        Boolean(sectionOrder);
+        Boolean(incomingSectionOrder);
 
       if (!hasAnyData) {
         showToast(lang === 'en' ? 'No recognized data found in JSON file.' : '有効なデータが見つかりませんでした。');
         return;
       }
 
+      const sourceMode: WorkspaceMode | undefined =
+        root.workspaceMode === 'object_space' || root.workspaceMode === 'character'
+          ? root.workspaceMode
+          : undefined;
+
       setPendingOverallImport({
         parsed,
         filename,
         summary: {
           filename,
-          exportDate: typeof parsed.exportDate === 'string' ? parsed.exportDate : (typeof root.exportDate === 'string' ? root.exportDate : undefined),
+          exportDate: typeof parsed.exportDate === 'string' ? parsed.exportDate : undefined,
+          isDualWorkspace: false,
+          sourceMode,
+          activeMode: workspaceMode,
           mastersCount,
           negativesCount,
           memosCount,
@@ -1837,50 +2126,41 @@ export default function App() {
         },
       });
     } catch (err) {
-      console.error('Failed to prepare overall import', err);
+      console.error('Failed to inspect overall JSON', err);
       showToast(lang === 'en' ? 'Failed to parse overall JSON file.' : 'JSONファイルの解析に失敗しました。');
     }
-  }, [lang, showToast]);
+  }, [lang, workspaceMode, showToast]);
 
-  const handleExportOverall = async () => {
+  const getFormattedTimestamps = () => {
     const now = new Date();
     const pad = (n: number) => n.toString().padStart(2, '0');
-    const formattedDate = `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-    const dateStr = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    
-    // Sanitize data before export
-    const cleanedData = {
-      masters: (data.masters || []).map(m => ({ ...m, content: cleanString(m.content) })),
-      negatives: (data.negatives || []).map(n => ({ ...n, content: cleanString(n.content) })),
-      memos: (data.memos || []).map(m => ({ ...m, content: cleanString(m.content) })),
-      parts: (data.parts || []).map(p => ({ ...p, content: cleanString(p.content) })),
-      customCategories: data.customCategories || [],
-      customSectionNames: data.customSectionNames || {}
+    return {
+      formattedDate: `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,
+      dateStr: `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`,
     };
+  };
 
-    const presetsStr = safeStorage.getItem('attribute_mixer_custom_presets_v7') || safeStorage.getItem('attribute_mixer_custom_presets_v6') || safeStorage.getItem('attribute_mixer_custom_presets_v5') || safeStorage.getItem('attribute_mixer_custom_presets_v4') || safeStorage.getItem('attribute_mixer_custom_presets_v3') || safeStorage.getItem('attribute_mixer_custom_presets_v2') || safeStorage.getItem('attribute_mixer_custom_presets_v1') || safeStorage.getItem('attribute_mixer_custom_presets');
-    const combosStr = safeStorage.getItem('attribute_mixer_combinations_v1') || safeStorage.getItem('attribute_mixer_combinations');
-    const catsStr = safeStorage.getItem('attribute_mixer_categories_v2') || safeStorage.getItem('attribute_mixer_categories_v1') || safeStorage.getItem('attribute_mixer_categories');
-    
-    const exportData = {
-      title: "Solid Square Prompt Mixer (Overall)",
-      exportDate: formattedDate,
-      ...cleanedData,
-      attributeMixerPresets: presetsStr ? JSON.parse(presetsStr) : undefined,
-      attributeMixerCombos: combosStr ? JSON.parse(combosStr) : undefined,
-      attributeMixerCategories: catsStr ? JSON.parse(catsStr) : undefined,
-      uiEditorTabs: safeStorage.getItem('ui_editor_tabs') ? JSON.parse(safeStorage.getItem('ui_editor_tabs')!) : undefined,
-      variationSectionOrder: safeStorage.getItem('variation_section_order') ? JSON.parse(safeStorage.getItem('variation_section_order')!) : undefined
-    };
+  const getModeFileTag = (mode: WorkspaceMode) => {
+    if (lang === 'en') return mode === 'character' ? '[Character]' : '[ObjectSpace]';
+    return mode === 'character' ? '[人物]' : '[物体と空間]';
+  };
 
-    const jsonString = JSON.stringify(exportData, null, 2);
-    
+  const sanitizeAppDataForExport = (appData: AppData) => ({
+    masters: (appData.masters || []).map(m => ({ ...m, content: cleanString(m.content) })),
+    negatives: (appData.negatives || []).map(n => ({ ...n, content: cleanString(n.content) })),
+    memos: (appData.memos || []).map(m => ({ ...m, content: cleanString(m.content) })),
+    parts: (appData.parts || []).map(p => ({ ...p, content: cleanString(p.content) })),
+    customCategories: appData.customCategories || [],
+    customSectionNames: appData.customSectionNames || {},
+  });
+
+  const saveExportFile = async (fileName: string, jsonString: string, pickerId: string, successMessage: string) => {
     const fallbackDownload = () => {
       const blob = new Blob([jsonString], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `PM-全体バックアップ_${dateStr}.json`;
+      a.download = fileName;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -1892,7 +2172,7 @@ export default function App() {
         let dirHandle = await getFileHandle('export_directory');
         let fileHandle = null;
         let hasDirPermission = false;
-        
+
         if (dirHandle) {
           const permission = await dirHandle.queryPermission({ mode: 'readwrite' });
           if (permission === 'granted') {
@@ -1904,289 +2184,147 @@ export default function App() {
             }
           }
         }
-        
+
         if (hasDirPermission && dirHandle) {
-           fileHandle = await dirHandle.getFileHandle(`PM-全体バックアップ_${dateStr}.json`, { create: true });
+          fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
         } else {
-           fileHandle = await (window as any).showSaveFilePicker({
-             id: 'prompt_mixer_export',
-             suggestedName: `PM-全体バックアップ_${dateStr}.json`,
-             types: [{
-               description: 'JSON Files',
-               accept: { 'application/json': ['.json'] },
-             }],
-           });
+          fileHandle = await (window as any).showSaveFilePicker({
+            id: pickerId,
+            suggestedName: fileName,
+            types: [{
+              description: 'JSON Files',
+              accept: { 'application/json': ['.json'] },
+            }],
+          });
         }
-        
+
         if (fileHandle) {
           const writable = await fileHandle.createWritable();
           await writable.write(jsonString);
           await writable.close();
-          setSaveSuccessMessage('全体エクスポート完了！');
+          setSaveSuccessMessage(successMessage);
           setTimeout(() => setSaveSuccessMessage(null), 3000);
         }
       } catch (err: any) {
         if (err.name !== 'AbortError') {
           console.error('File System API Error:', err);
           fallbackDownload();
-          setSaveSuccessMessage('全体エクスポート完了！ (Downloaded)');
+          setSaveSuccessMessage(`${successMessage} (Downloaded)`);
           setTimeout(() => setSaveSuccessMessage(null), 3000);
         }
       }
     } else {
       fallbackDownload();
-      setSaveSuccessMessage('全体エクスポート完了！ (Downloaded)');
+      setSaveSuccessMessage(`${successMessage} (Downloaded)`);
       setTimeout(() => setSaveSuccessMessage(null), 3000);
     }
+  };
+
+  const handleExportOverall = async () => {
+    const { formattedDate, dateStr } = getFormattedTimestamps();
+    const exportData = {
+      title: "Solid Square Prompt Mixer (All Workspaces)",
+      exportDate: formattedDate,
+      activeWorkspaceMode: workspaceMode,
+      workspaces: {
+        character: sanitizeAppDataForExport(workspaces.character),
+        object_space: sanitizeAppDataForExport(workspaces.object_space),
+      },
+      editorTabsByMode: tabsByMode,
+      sectionOrderByMode,
+      mixerCombinationsByMode,
+    };
+    await saveExportFile(
+      `PM-全体バックアップ_${dateStr}.json`,
+      JSON.stringify(exportData, null, 2),
+      'prompt_mixer_export',
+      lang === 'en' ? 'Full backup exported!' : '両モード全体エクスポート完了！'
+    );
+  };
+
+  const handleExportCurrentMode = async () => {
+    const { formattedDate, dateStr } = getFormattedTimestamps();
+    const modeTag = getModeFileTag(workspaceMode);
+    const cleanedData = sanitizeAppDataForExport(data);
+    const exportData = {
+      title: `Solid Square Prompt Mixer (${workspaceMode})`,
+      exportDate: formattedDate,
+      workspaceMode,
+      ...cleanedData,
+      mixerCombinations,
+      uiEditorTabs: tabs,
+      variationSectionOrder: sectionOrder,
+    };
+    await saveExportFile(
+      `PM-${modeTag}-全体_${dateStr}.json`,
+      JSON.stringify(exportData, null, 2),
+      `prompt_mixer_export_${workspaceMode}`,
+      lang === 'en' ? 'Current mode exported!' : `${modeTag} エクスポート完了！`
+    );
   };
 
   const handleExportParts = async () => {
-    const now = new Date();
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    const formattedDate = `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-    const dateStr = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    
-    const presetsStr = safeStorage.getItem('attribute_mixer_custom_presets_v7') || safeStorage.getItem('attribute_mixer_custom_presets_v6') || safeStorage.getItem('attribute_mixer_custom_presets_v5') || safeStorage.getItem('attribute_mixer_custom_presets_v4') || safeStorage.getItem('attribute_mixer_custom_presets_v3') || safeStorage.getItem('attribute_mixer_custom_presets_v2') || safeStorage.getItem('attribute_mixer_custom_presets_v1') || safeStorage.getItem('attribute_mixer_custom_presets');
-    const combosStr = safeStorage.getItem('attribute_mixer_combinations_v1') || safeStorage.getItem('attribute_mixer_combinations');
-    const catsStr = safeStorage.getItem('attribute_mixer_categories_v2') || safeStorage.getItem('attribute_mixer_categories_v1') || safeStorage.getItem('attribute_mixer_categories');
-    
+    const { formattedDate, dateStr } = getFormattedTimestamps();
+    const modeTag = getModeFileTag(workspaceMode);
     const exportData = {
-      title: "Solid Square Prompt Mixer (Parts Only)",
+      title: `Solid Square Prompt Mixer (Parts - ${workspaceMode})`,
       exportDate: formattedDate,
+      workspaceMode,
       parts: (data.parts || []).map(p => ({ ...p, content: cleanString(p.content) })),
       customCategories: data.customCategories || [],
-      attributeMixerPresets: presetsStr ? JSON.parse(presetsStr) : undefined,
-      attributeMixerCombos: combosStr ? JSON.parse(combosStr) : undefined,
-      attributeMixerCategories: catsStr ? JSON.parse(catsStr) : undefined
+      customSectionNames: data.customSectionNames || {},
+      variationSectionOrder: sectionOrder,
+      mixerCombinations,
     };
-
-    const jsonString = JSON.stringify(exportData, null, 2);
-    
-    const fallbackDownload = () => {
-      const blob = new Blob([jsonString], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `PM-パーツ_${dateStr}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    };
-
-    if ('showSaveFilePicker' in window && window.self === window.top) {
-      try {
-        let dirHandle = await getFileHandle('export_directory');
-        let fileHandle = null;
-        let hasDirPermission = false;
-        
-        if (dirHandle) {
-          const permission = await dirHandle.queryPermission({ mode: 'readwrite' });
-          if (permission === 'granted') {
-            hasDirPermission = true;
-          } else {
-            const request = await dirHandle.requestPermission({ mode: 'readwrite' });
-            if (request === 'granted') {
-              hasDirPermission = true;
-            }
-          }
-        }
-        
-        if (hasDirPermission && dirHandle) {
-           fileHandle = await dirHandle.getFileHandle(`PM-パーツ_${dateStr}.json`, { create: true });
-        } else {
-           fileHandle = await (window as any).showSaveFilePicker({
-             id: 'prompt_mixer_export_parts',
-             suggestedName: `PM-パーツ_${dateStr}.json`,
-             types: [{
-               description: 'JSON Files',
-               accept: { 'application/json': ['.json'] },
-             }],
-           });
-        }
-        
-        if (fileHandle) {
-          const writable = await fileHandle.createWritable();
-          await writable.write(jsonString);
-          await writable.close();
-          setSaveSuccessMessage('パーツエクスポート完了！');
-          setTimeout(() => setSaveSuccessMessage(null), 3000);
-        }
-      } catch (err: any) {
-        if (err.name !== 'AbortError') {
-          console.error('File System API Error:', err);
-          fallbackDownload();
-          setSaveSuccessMessage('パーツエクスポート完了！ (Downloaded)');
-          setTimeout(() => setSaveSuccessMessage(null), 3000);
-        }
-      }
-    } else {
-      fallbackDownload();
-      setSaveSuccessMessage('パーツエクスポート完了！ (Downloaded)');
-      setTimeout(() => setSaveSuccessMessage(null), 3000);
-    }
+    await saveExportFile(
+      `PM-${modeTag}-パーツ_${dateStr}.json`,
+      JSON.stringify(exportData, null, 2),
+      'prompt_mixer_export_parts',
+      lang === 'en' ? 'Parts exported!' : `${modeTag} パーツエクスポート完了！`
+    );
   };
 
   const handleExportMaster = async (targetType: 'master' | 'negative' = 'master') => {
-    const now = new Date();
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    const formattedDate = `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-    const dateStr = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-
+    const { formattedDate, dateStr } = getFormattedTimestamps();
+    const modeTag = getModeFileTag(workspaceMode);
     const isNeg = targetType === 'negative';
     const exportData = {
-      title: isNeg ? "Solid Square Prompt Mixer (Negative Prompts)" : "Solid Square Prompt Mixer (Master Prompts)",
+      title: isNeg
+        ? `Solid Square Prompt Mixer (Negative Prompts - ${workspaceMode})`
+        : `Solid Square Prompt Mixer (Master Prompts - ${workspaceMode})`,
       exportDate: formattedDate,
+      workspaceMode,
       masters: (data.masters || []).map(m => ({ ...m, content: cleanString(m.content) })),
       negatives: (data.negatives || []).map(n => ({ ...n, content: cleanString(n.content) })),
     };
-
-    const fileName = isNeg ? `PM-ネガティブ_${dateStr}.json` : `PM-マスター_${dateStr}.json`;
-    const jsonString = JSON.stringify(exportData, null, 2);
-
-    const fallbackDownload = () => {
-      const blob = new Blob([jsonString], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    };
-
-    if ('showSaveFilePicker' in window && window.self === window.top) {
-      try {
-        let dirHandle = await getFileHandle('export_directory');
-        let fileHandle = null;
-        let hasDirPermission = false;
-
-        if (dirHandle) {
-          const permission = await dirHandle.queryPermission({ mode: 'readwrite' });
-          if (permission === 'granted') {
-            hasDirPermission = true;
-          } else {
-            const request = await dirHandle.requestPermission({ mode: 'readwrite' });
-            if (request === 'granted') {
-              hasDirPermission = true;
-            }
-          }
-        }
-
-        if (hasDirPermission && dirHandle) {
-          fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
-        } else {
-          fileHandle = await (window as any).showSaveFilePicker({
-            id: 'prompt_mixer_export_master',
-            suggestedName: fileName,
-            types: [{
-              description: 'JSON Files',
-              accept: { 'application/json': ['.json'] },
-            }],
-          });
-        }
-
-        if (fileHandle) {
-          const writable = await fileHandle.createWritable();
-          await writable.write(jsonString);
-          await writable.close();
-          setSaveSuccessMessage(isNeg ? 'ネガティブプロンプトのエクスポート完了！' : 'マスタープロンプトのエクスポート完了！');
-          setTimeout(() => setSaveSuccessMessage(null), 3000);
-        }
-      } catch (err: any) {
-        if (err.name !== 'AbortError') {
-          console.error('File System API Error:', err);
-          fallbackDownload();
-          setSaveSuccessMessage(isNeg ? 'ネガティブエクスポート完了！ (Downloaded)' : 'マスターエクスポート完了！ (Downloaded)');
-          setTimeout(() => setSaveSuccessMessage(null), 3000);
-        }
-      }
-    } else {
-      fallbackDownload();
-      setSaveSuccessMessage(isNeg ? 'ネガティブエクスポート完了！ (Downloaded)' : 'マスターエクスポート完了！ (Downloaded)');
-      setTimeout(() => setSaveSuccessMessage(null), 3000);
-    }
+    const fileName = isNeg
+      ? `PM-${modeTag}-ネガティブ_${dateStr}.json`
+      : `PM-${modeTag}-マスター_${dateStr}.json`;
+    await saveExportFile(
+      fileName,
+      JSON.stringify(exportData, null, 2),
+      'prompt_mixer_export_master',
+      isNeg
+        ? (lang === 'en' ? 'Negatives exported!' : `${modeTag} ネガティブエクスポート完了！`)
+        : (lang === 'en' ? 'Masters exported!' : `${modeTag} マスターエクスポート完了！`)
+    );
   };
 
   const handleExportMemos = async () => {
-    const now = new Date();
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    const formattedDate = `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-    const dateStr = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-
+    const { formattedDate, dateStr } = getFormattedTimestamps();
+    const modeTag = getModeFileTag(workspaceMode);
     const exportData = {
-      title: "Solid Square Prompt Mixer (Memos)",
+      title: `Solid Square Prompt Mixer (Memos - ${workspaceMode})`,
       exportDate: formattedDate,
+      workspaceMode,
       memos: (data.memos || []).map(m => ({ ...m, content: cleanString(m.content) })),
     };
-
-    const fileName = `PM-メモ_${dateStr}.json`;
-    const jsonString = JSON.stringify(exportData, null, 2);
-
-    const fallbackDownload = () => {
-      const blob = new Blob([jsonString], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    };
-
-    if ('showSaveFilePicker' in window && window.self === window.top) {
-      try {
-        let dirHandle = await getFileHandle('export_directory');
-        let fileHandle = null;
-        let hasDirPermission = false;
-
-        if (dirHandle) {
-          const permission = await dirHandle.queryPermission({ mode: 'readwrite' });
-          if (permission === 'granted') {
-            hasDirPermission = true;
-          } else {
-            const request = await dirHandle.requestPermission({ mode: 'readwrite' });
-            if (request === 'granted') {
-              hasDirPermission = true;
-            }
-          }
-        }
-
-        if (hasDirPermission && dirHandle) {
-          fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
-        } else {
-          fileHandle = await (window as any).showSaveFilePicker({
-            id: 'prompt_mixer_export_memo',
-            suggestedName: fileName,
-            types: [{
-              description: 'JSON Files',
-              accept: { 'application/json': ['.json'] },
-            }],
-          });
-        }
-
-        if (fileHandle) {
-          const writable = await fileHandle.createWritable();
-          await writable.write(jsonString);
-          await writable.close();
-          setSaveSuccessMessage('メモのエクスポート完了！');
-          setTimeout(() => setSaveSuccessMessage(null), 3000);
-        }
-      } catch (err: any) {
-        if (err.name !== 'AbortError') {
-          console.error('File System API Error:', err);
-          fallbackDownload();
-          setSaveSuccessMessage('メモエクスポート完了！ (Downloaded)');
-          setTimeout(() => setSaveSuccessMessage(null), 3000);
-        }
-      }
-    } else {
-      fallbackDownload();
-      setSaveSuccessMessage('メモエクスポート完了！ (Downloaded)');
-      setTimeout(() => setSaveSuccessMessage(null), 3000);
-    }
+    await saveExportFile(
+      `PM-${modeTag}-メモ_${dateStr}.json`,
+      JSON.stringify(exportData, null, 2),
+      'prompt_mixer_export_memo',
+      lang === 'en' ? 'Memos exported!' : `${modeTag} メモエクスポート完了！`
+    );
   };
 
   const handlePrepareComparisonImport = (file: File, targetType: 'master' | 'negative' | 'memo') => {
@@ -2323,7 +2461,6 @@ export default function App() {
         const parsed = JSON.parse(event.target?.result as string);
         prepareOverallImport(parsed, file.name);
       } catch (err) {
-        console.error('Failed to parse JSON file', err);
         showToast(lang === 'en' ? 'Failed to parse JSON file.' : 'JSONファイルの解析に失敗しました。');
       }
     };
@@ -2354,7 +2491,7 @@ export default function App() {
             ? root.categories
             : undefined);
         const mixerPresets = root.attributeMixerPresets || root.mixerPresets || root.presets;
-        const mixerCombos = root.attributeMixerCombos || root.mixerCombos || root.combos || root.combinations;
+        const mixerCombos = root.mixerCombinations || root.attributeMixerCombos || root.mixerCombos || root.combos || root.combinations;
         const mixerCategories = root.attributeMixerCategories || root.mixerCategories;
 
         if (!Array.isArray(rawParts) || rawParts.length === 0) {
@@ -2451,23 +2588,34 @@ export default function App() {
       };
     });
 
-    // Update mixer storage if present in imported file
     if (importedMixerData) {
-      if (importedMixerData.categories) {
-        const catData = typeof importedMixerData.categories === 'string' ? importedMixerData.categories : JSON.stringify(importedMixerData.categories);
-        safeStorage.setItem('attribute_mixer_categories_v2', catData);
+      if (Array.isArray(importedMixerData.combos) && importedMixerData.combos.some((c: any) => c && c.selections)) {
+        handleUpdateMixerCombinations(prev => {
+          const existingIds = new Set(prev.map(c => c.id));
+          const merged = [...prev];
+          for (const combo of importedMixerData.combos) {
+            if (!existingIds.has(combo.id)) {
+              merged.push(combo);
+              existingIds.add(combo.id);
+            }
+          }
+          return merged;
+        });
+      } else {
+        if (importedMixerData.categories) {
+          const catData = typeof importedMixerData.categories === 'string' ? importedMixerData.categories : JSON.stringify(importedMixerData.categories);
+          safeStorage.setItem('attribute_mixer_categories_v2', catData);
+        }
+        if (importedMixerData.presets) {
+          const presetData = typeof importedMixerData.presets === 'string' ? importedMixerData.presets : JSON.stringify(importedMixerData.presets);
+          safeStorage.setItem('attribute_mixer_custom_presets_v7', presetData);
+        }
+        if (importedMixerData.combos) {
+          const comboData = typeof importedMixerData.combos === 'string' ? importedMixerData.combos : JSON.stringify(importedMixerData.combos);
+          safeStorage.setItem('attribute_mixer_combinations_v1', comboData);
+        }
+        window.dispatchEvent(new Event('attributeMixerDataImported'));
       }
-      if (importedMixerData.presets) {
-        const presetData = typeof importedMixerData.presets === 'string' ? importedMixerData.presets : JSON.stringify(importedMixerData.presets);
-        safeStorage.setItem('attribute_mixer_custom_presets_v7', presetData);
-      }
-      if (importedMixerData.combos) {
-        const comboData = typeof importedMixerData.combos === 'string' ? importedMixerData.combos : JSON.stringify(importedMixerData.combos);
-        safeStorage.setItem('attribute_mixer_combinations_v1', comboData);
-      }
-      window.dispatchEvent(new Event('attributeMixerDataImported'));
-      window.dispatchEvent(new Event('mixer_presets_updated'));
-      window.dispatchEvent(new Event('mixer_categories_updated'));
     }
 
     const totalCount = toAdd.length + toUpdate.length;
@@ -2774,6 +2922,14 @@ export default function App() {
               </div>
             )}
           </div>
+          <button
+            onClick={() => setIsColorSettingsOpen(true)}
+            className="h-8 px-2.5 bg-bg-input hover:bg-bg-surface border border-border-main text-text-main transition-colors flex items-center justify-center gap-1.5 text-[10px] font-mono font-bold shrink-0 cursor-pointer"
+            title={lang === 'en' ? 'Theme & Icon Color Settings' : 'テーマ別 アイコン・マーク色設定'}
+          >
+            <Palette className="w-3.5 h-3.5 text-accent-main shrink-0" />
+            <span>{lang === 'en' ? 'Colors' : '色設定'}</span>
+          </button>
           <button 
             onClick={() => setPaperMode(!paperMode)}
             className={`h-8 w-[138px] text-[10px] font-mono font-bold border transition-colors flex items-center justify-center shrink-0 ${
@@ -2807,21 +2963,49 @@ export default function App() {
         {(() => {
           const sidebarContent = (
             <aside 
-              style={{ width: sidebarWidth }} 
-              className={`bg-bg-panel flex flex-col shrink-0 relative ${
+              style={{ width: sidebarWidth, minWidth: sidebarWidth, maxWidth: sidebarWidth }} 
+              className={`bg-bg-panel flex flex-col shrink-0 relative overflow-hidden ${
                 sidebarPosition === 'left' ? 'border-r border-border-main' : 'border-l border-border-main'
               }`}
             >
               {/* Resize handle */}
               <div 
                 onMouseDown={startSidebarResize}
-                className={`absolute top-0 w-1.5 h-full cursor-col-resize hover:bg-accent-main active:bg-accent-main transition-colors z-20 ${
-                  sidebarPosition === 'left' ? 'right-0 -mr-[1px]' : 'left-0 -ml-[1px]'
+                className={`group absolute top-0 w-1.5 h-full cursor-col-resize z-20 flex justify-center ${
+                  sidebarPosition === 'left' ? 'right-0 -mr-[2px]' : 'left-0 -ml-[2px]'
                 }`}
-              />
+              >
+                <div className="w-[1px] h-full bg-transparent group-hover:bg-text-dim/45 group-active:bg-text-dim/75 transition-colors" />
+              </div>
 
-              {/* Sidebar Header: Main Navigation Tabs */}
-              <div className="p-2 bg-bg-panel border-b border-border-main shrink-0 overflow-x-auto">
+              {/* Sidebar Header: Workspace Mode Switcher + Main Navigation Tabs */}
+              <div className="p-2 bg-bg-panel border-b border-border-main shrink-0 overflow-hidden flex flex-col gap-1.5">
+                {/* Workspace Mode Tabs (Character vs Object & Space) */}
+                <div className="flex w-full bg-bg-base border border-border-main p-0.5 gap-0.5 text-[10px] font-mono uppercase tracking-wider">
+                  <button
+                    onClick={() => setWorkspaceMode('character')}
+                    className={`flex-1 py-1 px-2 border font-bold transition-colors text-center flex items-center justify-center gap-1.5 cursor-pointer ${
+                      workspaceMode === 'character'
+                        ? (theme === 'mono' ? 'bg-black text-white border-black' : ((theme === 'peper' || (theme as string) === 'paper') ? 'bg-[#73634F] text-white border-[#73634F]' : 'bg-bg-surface text-text-main border-text-main'))
+                        : 'border-transparent text-text-dim hover:text-text-main'
+                    }`}
+                  >
+                    <User className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{t('workspace_character', lang)}</span>
+                  </button>
+                  <button
+                    onClick={() => setWorkspaceMode('object_space')}
+                    className={`flex-1 py-1 px-2 border font-bold transition-colors text-center flex items-center justify-center gap-1.5 cursor-pointer ${
+                      workspaceMode === 'object_space'
+                        ? (theme === 'mono' ? 'bg-black text-white border-black' : ((theme === 'peper' || (theme as string) === 'paper') ? 'bg-[#73634F] text-white border-[#73634F]' : 'bg-bg-surface text-text-main border-text-main'))
+                        : 'border-transparent text-text-dim hover:text-text-main'
+                    }`}
+                  >
+                    <Box className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{t('workspace_object_space', lang)}</span>
+                  </button>
+                </div>
+
                 <div className="flex w-full bg-bg-base border border-border-main p-1 gap-1 text-[11px] font-mono uppercase tracking-wider">
                   <button 
                     onClick={() => {
@@ -2868,6 +3052,15 @@ export default function App() {
               <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
                 {sidebarTab === 'parts' && (
                   <VariationColumn
+                    workspaceMode={workspaceMode}
+                    otherModeSectionNames={workspaces[otherMode].customSectionNames}
+                    sectionOrder={sectionOrder}
+                    onChangeSectionOrder={handleChangeSectionOrder}
+                    onMovePartsToOtherMode={handleMovePartsToOtherMode}
+                    onMoveCategoriesToOtherMode={handleMoveCategoriesToOtherMode}
+                    mixerCombinations={mixerCombinations}
+                    onUpdateMixerCombinations={handleUpdateMixerCombinations}
+                    onImportLegacyMixerToParts={handleImportLegacyMixerToParts}
                     parts={data.parts}
                     customCategories={data.customCategories}
                     customSectionNames={data.customSectionNames}
@@ -2890,12 +3083,8 @@ export default function App() {
                     onDeleteAll={handleDeleteAllParts}
                     onReorder={handleReorderParts}
                     onCopyToMaster={(part) => setSaveMasterFromPartData({ name: part.name, content: part.content })}
-                    onCopyToMixer={(part) => setSaveMixerFromPartData({ items: [{name: part.name, content: part.content}] })}
                     onCopyBulkToMaster={(items) => setSaveMasterFromPartData({ items: items.map(i => ({name: i.name, content: i.content})) })}
-                    onCopyBulkToMixer={(items) => setSaveMixerFromPartData({ items: items.map(i => ({name: i.name, content: i.content})) })}
                     onMixAttributes={handleMixAttributes}
-                    onInsertText={handleInsertText}
-                    onCopyToParts={handleCopyToParts}
                     lang={lang}
                     theme={theme}
                     activeTab={activeVariationTab}
@@ -2907,6 +3096,9 @@ export default function App() {
 
                 {sidebarTab === 'master' && (
                   <MasterColumn
+                    workspaceMode={workspaceMode}
+                    customSectionNames={data.customSectionNames}
+                    onMoveBulkToOtherMode={handleMoveMasterOrNegativeToOtherMode}
                     theme={theme}
                     masters={data.masters}
                     negatives={data.negatives}
@@ -2946,6 +3138,8 @@ export default function App() {
 
                 {sidebarTab === 'memo' && (
                   <MemoColumn
+                    workspaceMode={workspaceMode}
+                    onMoveBulkToOtherMode={handleMoveMemosToOtherMode}
                     theme={theme}
                     masters={data.memos || []}
                     selectedId={selectedMemoId}
@@ -2969,7 +3163,7 @@ export default function App() {
               {/* Sidebar Footer: Data Management & Export Directory (Drawer slides upward above fixed bottom bar) */}
               <div className="border-t border-border-main bg-bg-panel shrink-0 flex flex-col">
                 {isDataManagementOpen && (
-                  <div className="p-3 border-b border-border-main flex flex-col gap-2.5 bg-bg-panel max-h-[320px] overflow-y-auto animate-in fade-in slide-in-from-bottom-2 duration-150">
+                  <div className="p-3 border-b border-border-main flex flex-col gap-2.5 bg-bg-panel max-h-[360px] overflow-y-auto sidebar-scrollbar animate-in fade-in slide-in-from-bottom-2 duration-150">
                     <div className="bg-bg-input border border-border-main p-2 flex flex-col">
                       <div className="flex justify-between items-center mb-1.5">
                         <span className="text-[10px] font-mono text-text-main font-bold tracking-widest">{t('drive_destination', lang)}</span>
@@ -2991,29 +3185,93 @@ export default function App() {
                       </button>
                     </div>
 
-                    <div className="flex flex-col gap-2">
-                      <div className="text-[10px] font-mono text-text-dim text-center uppercase tracking-wider">▼ {lang === 'en' ? 'Overall (Master, Memos, Parts)' : '全体 (マスター・メモ・パーツ全て)'} ▼</div>
+                    <div className="flex flex-col gap-1.5">
+                      <div className="text-[10px] font-mono text-text-dim text-center uppercase tracking-wider">
+                        {lang === 'en'
+                          ? `Current Mode (${workspaceMode === 'character' ? t('workspace_character', lang) : t('workspace_object_space', lang)})`
+                          : `選択中のモードのみ (${workspaceMode === 'character' ? t('workspace_character', lang) : t('workspace_object_space', lang)})`}
+                      </div>
                       <div className="flex gap-2">
                         <label className="flex-1 flex items-center justify-center px-2 py-1.5 text-[10px] font-mono font-bold border transition-colors cursor-pointer bg-bg-input hover:bg-bg-surface text-text-main border-border-main">
-                          {lang === 'en' ? 'Import (Overall)' : 'インポート (全体上書き)'}
+                          {lang === 'en' ? 'Import (Mode)' : 'インポート (現モード)'}
+                          <input type="file" accept=".json" className="hidden" onChange={handleImportOverall} />
+                        </label>
+                        <button
+                          onClick={handleExportCurrentMode}
+                          className="flex-1 flex items-center justify-center px-2 py-1.5 text-[10px] font-mono font-bold border transition-colors cursor-pointer bg-bg-input hover:bg-bg-surface text-text-main border-border-main"
+                        >
+                          {lang === 'en' ? 'Export (Mode)' : 'エクスポート (現モード)'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5 pt-1 border-t border-border-main">
+                      <div className="text-[10px] font-mono text-text-dim text-center uppercase tracking-wider">
+                        {lang === 'en' ? 'All Data (Both Modes)' : '全体 (人物 ＋ 物体と空間 全て)'}
+                      </div>
+                      <div className="flex gap-2">
+                        <label className="flex-1 flex items-center justify-center px-2 py-1.5 text-[10px] font-mono font-bold border transition-colors cursor-pointer bg-bg-input hover:bg-bg-surface text-text-main border-border-main">
+                          {lang === 'en' ? 'Import (All)' : 'インポート (全体上書き)'}
                           <input type="file" accept=".json" className="hidden" onChange={handleImportOverall} />
                         </label>
                         <button 
                           onClick={handleExportOverall} 
                           className="flex-1 flex items-center justify-center px-2 py-1.5 text-[10px] font-mono font-bold border transition-colors cursor-pointer bg-text-main text-bg-base border-text-main hover:opacity-80"
                         >
-                          {lang === 'en' ? 'Export (Overall)' : 'エクスポート (全体)'}
+                          {lang === 'en' ? 'Export (All)' : 'エクスポート (全体)'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5 pt-2 border-t border-border-main">
+                      <div className="text-[10px] font-mono text-red-500/80 text-center uppercase tracking-wider font-bold">
+                        {lang === 'en'
+                          ? `Delete Data (${workspaceMode === 'character' ? t('workspace_character', lang) : t('workspace_object_space', lang)})`
+                          : `データ削除 (${workspaceMode === 'character' ? t('workspace_character', lang) : t('workspace_object_space', lang)})`}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={data.parts.length === 0}
+                          onClick={() => setConfirmDeleteScope('parts')}
+                          className="px-2 py-1.5 bg-bg-input border border-dashed border-red-500/40 text-[10px] font-mono text-red-500 hover:bg-red-500 hover:text-white disabled:opacity-35 disabled:hover:bg-bg-input disabled:hover:text-red-500 transition-colors cursor-pointer disabled:cursor-not-allowed truncate"
+                        >
+                          {lang === 'en' ? `Parts (${data.parts.length})` : `パーツ全削除 (${data.parts.length})`}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={data.masters.length === 0}
+                          onClick={() => setConfirmDeleteScope('masters')}
+                          className="px-2 py-1.5 bg-bg-input border border-dashed border-red-500/40 text-[10px] font-mono text-red-500 hover:bg-red-500 hover:text-white disabled:opacity-35 disabled:hover:bg-bg-input disabled:hover:text-red-500 transition-colors cursor-pointer disabled:cursor-not-allowed truncate"
+                        >
+                          {lang === 'en' ? `Master (${data.masters.length})` : `マスター全削除 (${data.masters.length})`}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={(data.negatives || []).length === 0}
+                          onClick={() => setConfirmDeleteScope('negatives')}
+                          className="px-2 py-1.5 bg-bg-input border border-dashed border-red-500/40 text-[10px] font-mono text-red-500 hover:bg-red-500 hover:text-white disabled:opacity-35 disabled:hover:bg-bg-input disabled:hover:text-red-500 transition-colors cursor-pointer disabled:cursor-not-allowed truncate"
+                        >
+                          {lang === 'en' ? `Negative (${(data.negatives || []).length})` : `ネガティブ全削除 (${(data.negatives || []).length})`}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={(data.memos || []).length === 0}
+                          onClick={() => setConfirmDeleteScope('memos')}
+                          className="px-2 py-1.5 bg-bg-input border border-dashed border-red-500/40 text-[10px] font-mono text-red-500 hover:bg-red-500 hover:text-white disabled:opacity-35 disabled:hover:bg-bg-input disabled:hover:text-red-500 transition-colors cursor-pointer disabled:cursor-not-allowed truncate"
+                        >
+                          {lang === 'en' ? `Memo (${(data.memos || []).length})` : `メモ全削除 (${(data.memos || []).length})`}
                         </button>
                       </div>
                     </div>
                   </div>
                 )}
 
-                {/* Always-fixed bottom bar with Data Management and Color Settings */}
+                {/* Always-fixed bottom bar with Data Management */}
                 <div className="w-full flex items-stretch border-t border-border-main bg-bg-input/60">
                   <button 
                     onClick={() => setIsDataManagementOpen(!isDataManagementOpen)}
-                    className="flex-1 px-3 py-2.5 flex items-center justify-between text-[11px] font-mono font-bold text-text-main hover:bg-border-main/50 transition-colors select-none cursor-pointer border-r border-border-main"
+                    className="flex-1 px-3 py-2.5 flex items-center justify-between text-[11px] font-mono font-bold text-text-main hover:bg-border-main/50 transition-colors select-none cursor-pointer"
                     title={isDataManagementOpen ? (lang === 'en' ? 'Collapse Data Management' : 'データ管理を閉じる') : (lang === 'en' ? 'Expand Data Management' : 'データ管理を開く')}
                   >
                     <span className="flex items-center gap-1.5 tracking-wide truncate">
@@ -3024,14 +3282,6 @@ export default function App() {
                       <span>{isDataManagementOpen ? (lang === 'en' ? '[CLOSE]' : '[閉じる]') : (lang === 'en' ? '[OPEN]' : '[開く]')}</span>
                       {isDataManagementOpen ? <ChevronDown className="w-3.5 h-3.5 text-text-main" /> : <ChevronUp className="w-3.5 h-3.5 text-text-main" />}
                     </div>
-                  </button>
-                  <button 
-                    onClick={() => setIsColorSettingsOpen(true)}
-                    className="px-3 py-2.5 flex items-center justify-center gap-1.5 text-[11px] font-mono font-bold text-text-main hover:bg-border-main/50 transition-colors select-none cursor-pointer shrink-0"
-                    title={lang === 'en' ? 'Theme & Icon Color Settings' : 'テーマ別 アイコン・マーク色設定'}
-                  >
-                    <Palette className="w-4 h-4 text-accent-main shrink-0" />
-                    <span>{lang === 'en' ? 'Colors' : '色設定'}</span>
                   </button>
                 </div>
               </div>
@@ -3055,6 +3305,7 @@ export default function App() {
           const editorSection = (
             <section className="flex-1 flex flex-col bg-bg-base relative min-w-0" style={{ minWidth: '550px' }}>
               <PreviewColumn
+                workspaceMode={workspaceMode}
                 selectedMasterId={selectedMasterId}
                 selectedMasterName={selectedMasterId ? data.masters.find(m => m.id === selectedMasterId)?.name : undefined}
                 selectedNegativeId={selectedNegativeId}
@@ -3064,6 +3315,7 @@ export default function App() {
                 tabs={tabs}
                 activeTabId={activeTabId}
                 isMemoTab={activeTab.isMemo}
+                hideNegativeArea={Boolean(activeTab.isMemo) || sidebarTab === 'memo'}
                 onTabChange={handleTabChange}
                 onTabAdd={handleTabAdd}
                 onTabClose={handleTabClose}
@@ -3173,6 +3425,7 @@ export default function App() {
           items={savePartFromMasterData?.items}
           categories={uniqueCategories}
           customSectionNames={data.customSectionNames}
+          workspaceMode={workspaceMode}
           onConfirm={(name, category, section, items) => {
             if (items && items.length > 0) {
               items.forEach(item => {
@@ -3206,18 +3459,6 @@ export default function App() {
           onCancel={() => setSaveMasterFromPartData(null)}
           lang={lang}
         />
-
-        <SaveMixerModal
-          isOpen={saveMixerFromPartData !== null}
-          items={saveMixerFromPartData?.items}
-          onConfirm={(categoryId, items) => {
-            handleCopyToMixer(categoryId, '', '', items);
-            setSaveMixerFromPartData(null);
-          }}
-          onCancel={() => setSaveMixerFromPartData(null)}
-          lang={lang}
-          mixerCategories={mixerCategories}
-        />
       </main>
 
       {/* Footer Status Bar */}
@@ -3225,14 +3466,6 @@ export default function App() {
         <div className="flex items-center space-x-4">
           <span className="text-[9px] font-mono text-green-500">● {t('local_system_ready', lang)}</span>
           <span className="text-[9px] font-mono text-text-dim">{t('latency', lang)}: 0.04ms</span>
-          <button
-            onClick={() => setIsColorSettingsOpen(true)}
-            className="flex items-center gap-1 text-[9px] font-mono text-text-dim hover:text-text-main px-1.5 py-0.5 border border-border-main hover:border-border-hover bg-bg-surface/50 transition-colors cursor-pointer"
-            title={lang === 'en' ? 'Theme & Icon Color Settings' : 'テーマ別 アイコン・マーク色設定'}
-          >
-            <Palette className="w-3 h-3 text-accent-main" />
-            <span>{lang === 'en' ? 'Colors' : '色設定'}</span>
-          </button>
         </div>
         <div className="flex space-x-4">
           <span className="text-[9px] font-mono text-text-dim uppercase">{t('cpu', lang)}: 12%</span>
@@ -3310,6 +3543,7 @@ export default function App() {
           incomingParts={partComparisonImportState.incomingParts}
           incomingCustomCategories={partComparisonImportState.incomingCustomCategories}
           customSectionNames={data.customSectionNames}
+          workspaceMode={workspaceMode}
           onApply={(params) => handleApplyPartComparisonImport(params, partComparisonImportState.importedMixerData)}
           lang={lang}
         />
@@ -3336,6 +3570,43 @@ export default function App() {
         onColorsUpdated={() => {
           applyThemeColors(theme);
         }}
+      />
+
+      <ConfirmModal
+        isOpen={confirmDeleteScope !== null}
+        message={(() => {
+          const modeLabel = workspaceMode === 'character' ? t('workspace_character', lang) : t('workspace_object_space', lang);
+          if (confirmDeleteScope === 'parts') {
+            return lang === 'en'
+              ? `Delete ALL Parts (${data.parts.length}) in "${modeLabel}"? Other tabs and the other workspace mode will not be affected. This cannot be undone.`
+              : `「${modeLabel}」内のパーツ（${data.parts.length}件）を全て削除してもよろしいですか？（他のタブや別モードのデータには影響しません。この操作は取り消せません）`;
+          }
+          if (confirmDeleteScope === 'masters') {
+            return lang === 'en'
+              ? `Delete ALL Master Prompts (${data.masters.length}) in "${modeLabel}"? Other tabs and the other workspace mode will not be affected. This cannot be undone.`
+              : `「${modeLabel}」内のマスタープロンプト（${data.masters.length}件）を全て削除してもよろしいですか？（他のタブや別モードのデータには影響しません。この操作は取り消せません）`;
+          }
+          if (confirmDeleteScope === 'negatives') {
+            return lang === 'en'
+              ? `Delete ALL Negative Prompts (${(data.negatives || []).length}) in "${modeLabel}"? Other tabs and the other workspace mode will not be affected. This cannot be undone.`
+              : `「${modeLabel}」内のネガティブプロンプト（${(data.negatives || []).length}件）を全て削除してもよろしいですか？（他のタブや別モードのデータには影響しません。この操作は取り消せません）`;
+          }
+          if (confirmDeleteScope === 'memos') {
+            return lang === 'en'
+              ? `Delete ALL Prompt Memos (${(data.memos || []).length}) in "${modeLabel}"? Other tabs and the other workspace mode will not be affected. This cannot be undone.`
+              : `「${modeLabel}」内のプロンプトメモ（${(data.memos || []).length}件）を全て削除してもよろしいですか？（他のタブや別モードのデータには影響しません。この操作は取り消せません）`;
+          }
+          return '';
+        })()}
+        onConfirm={() => {
+          if (confirmDeleteScope === 'parts') handleDeleteAllParts();
+          else if (confirmDeleteScope === 'masters') handleDeleteAllMaster();
+          else if (confirmDeleteScope === 'negatives') handleDeleteAllNegative();
+          else if (confirmDeleteScope === 'memos') handleDeleteAllMemo();
+          setConfirmDeleteScope(null);
+        }}
+        onCancel={() => setConfirmDeleteScope(null)}
+        lang={lang}
       />
         
       <Toast 

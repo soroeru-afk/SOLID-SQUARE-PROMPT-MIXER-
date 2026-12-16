@@ -1,5 +1,6 @@
-import { VariationPart } from '../types';
+import { VariationPart, WorkspaceMode } from '../types';
 import { Language, t } from '../i18n';
+import { safeStorage } from './safeStorage';
 
 /**
  * Returns categories in the exact order they are displayed in the Variation Column:
@@ -16,7 +17,7 @@ export function getOrderedCategories(
   let activeSectionOrder = sectionOrder;
   if (!activeSectionOrder || activeSectionOrder.length === 0) {
     try {
-      const saved = localStorage.getItem('variation_section_order');
+      const saved = safeStorage.getItem('variation_section_order');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -43,8 +44,9 @@ export function getOrderedCategories(
     customCategories
       .filter(c => c.section === secId)
       .forEach(c => {
-        if (!seenCategories.has(c.name)) {
-          seenCategories.add(c.name);
+        const key = `${secId}:::${c.name}`;
+        if (!seenCategories.has(key)) {
+          seenCategories.add(key);
           result.push([c.name, secId]);
         }
       });
@@ -56,8 +58,9 @@ export function getOrderedCategories(
         return effectiveSec === secId;
       })
       .forEach(p => {
-        if (!seenCategories.has(p.category)) {
-          seenCategories.add(p.category);
+        const key = `${secId}:::${p.category}`;
+        if (!seenCategories.has(key)) {
+          seenCategories.add(key);
           result.push([p.category, secId]);
         }
       });
@@ -65,9 +68,10 @@ export function getOrderedCategories(
 
   // 3. Fallback for any parts not yet covered
   parts.forEach(p => {
-    if (!seenCategories.has(p.category)) {
-      seenCategories.add(p.category);
-      const effectiveSec = [1, 2, 3, 4].includes(p.section) ? p.section : 5;
+    const effectiveSec = [1, 2, 3, 4].includes(p.section) ? p.section : 5;
+    const key = `${effectiveSec}:::${p.category}`;
+    if (!seenCategories.has(key)) {
+      seenCategories.add(key);
       result.push([p.category, effectiveSec]);
     }
   });
@@ -76,16 +80,39 @@ export function getOrderedCategories(
 }
 
 /**
- * Returns formatted label for section, considering custom section names and i18n
+ * Returns formatted label for section, considering custom section names, workspace mode, and i18n
  */
 export function getSectionDisplayName(
   sec: number,
   customSectionNames?: Record<number, string>,
-  lang: Language = 'ja'
+  lang: Language = 'ja',
+  mode: WorkspaceMode = 'character'
 ): string {
   if (customSectionNames && customSectionNames[sec]) {
     return customSectionNames[sec];
   }
-  const key = sec === 1 ? 'sec_composition' : sec === 2 ? 'sec_pose' : sec === 3 ? 'sec_details' : sec === 4 ? 'sec_context' : 'sec_others';
+  if (mode === 'object_space') {
+    const key =
+      sec === 1
+        ? 'obj_sec_composition'
+        : sec === 2
+          ? 'obj_sec_object'
+          : sec === 3
+            ? 'obj_sec_space'
+            : sec === 4
+              ? 'obj_sec_material'
+              : 'sec_others';
+    return t(key as any, lang);
+  }
+  const key =
+    sec === 1
+      ? 'sec_composition'
+      : sec === 2
+        ? 'sec_pose'
+        : sec === 3
+          ? 'sec_details'
+          : sec === 4
+            ? 'sec_context'
+            : 'sec_others';
   return t(key as any, lang);
 }

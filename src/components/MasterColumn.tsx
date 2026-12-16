@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { MasterPrompt } from '../types';
+import { MasterPrompt, WorkspaceMode } from '../types';
 import { ConfirmModal } from './ConfirmModal';
 import { AddModal } from './AddModal';
-import { MoreHorizontal, Pencil, Trash2, Check, X, ChevronUp, ChevronDown, ChevronsUp, ChevronsDown, Plus, List, ArrowRightToLine, ArrowLeftToLine, Copy, Pin, Star, Sparkles, AlertTriangle, Upload, Download } from 'lucide-react';
+import { MoreHorizontal, Pencil, Trash2, Check, X, ChevronUp, ChevronDown, ChevronsUp, ChevronsDown, Plus, List, ArrowRightToLine, ArrowRightLeft, Copy, Pin, Star, Sparkles, AlertTriangle, Upload, Download } from 'lucide-react';
 import { Language, t } from '../i18n';
 import { AutoResizeTextarea } from './AutoResizeTextarea';
 import { getSectionDisplayName } from '../utils/categoryUtils';
@@ -35,6 +35,9 @@ interface MasterColumnProps {
   onCopyBulkToPartDirect?: (items: MasterPrompt[], category: string, section: number) => void;
   uniqueCategories?: [string, number][];
   activeTab: 'master' | 'negative';
+  workspaceMode?: WorkspaceMode;
+  customSectionNames?: Record<number, string>;
+  onMoveBulkToOtherMode?: (ids: string[], type: 'master' | 'negative') => void;
   theme?: string;
   setActiveTab: (tab: 'master' | 'negative') => void;
   onExport?: () => void;
@@ -79,8 +82,9 @@ export const renderMarkSymbol = (mark?: string) => {
 };
 
 export const MasterColumn: React.FC<MasterColumnProps> = ({ 
-  masters, negatives = [], selectedId, selectedNegativeId, onSelect, onSelectNegative, onAdd, onAddNegative, onUpdate, onUpdateNegative, onDuplicate, onDuplicateNegative, onDelete, onDeleteNegative, onDeleteBulk, onDeleteBulkNegative, onDeleteAll, onDeleteAllNegative, onMoveBulk, onMoveBulkNegative, onReorder, onReorderNegative, onCopyToPart, onCopyBulkToPart, onCopyBulkToPartDirect, uniqueCategories, activeTab, setActiveTab, onExport, onImportFileSelect, lang, theme 
+  masters, negatives = [], selectedId, selectedNegativeId, onSelect, onSelectNegative, onAdd, onAddNegative, onUpdate, onUpdateNegative, onDuplicate, onDuplicateNegative, onDelete, onDeleteNegative, onDeleteBulk, onDeleteBulkNegative, onDeleteAll, onDeleteAllNegative, onMoveBulk, onMoveBulkNegative, onReorder, onReorderNegative, onCopyToPart, onCopyBulkToPart, onCopyBulkToPartDirect, uniqueCategories, activeTab, workspaceMode = 'character' as WorkspaceMode, customSectionNames, onMoveBulkToOtherMode, setActiveTab, onExport, onImportFileSelect, lang, theme 
 }) => {
+  const otherModeLabel = workspaceMode === 'character' ? t('workspace_object_space', lang) : t('workspace_character', lang);
   const [viewMode, setViewMode] = useState<'list' | 'dropdown'>('list');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -95,7 +99,6 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
   const [confirmAdd, setConfirmAdd] = useState(false);
   const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(new Set());
   const [confirmDeleteBulk, setConfirmDeleteBulk] = useState(false);
-  const [confirmDeleteAllState, setConfirmDeleteAllState] = useState(false);
 
   const currentList = activeTab === 'master' ? masters : negatives;
   const currentSelectedId = activeTab === 'master' ? selectedId : selectedNegativeId;
@@ -104,7 +107,6 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
   const currentOnUpdate = activeTab === 'master' ? onUpdate : onUpdateNegative;
   const currentOnDelete = activeTab === 'master' ? onDelete : onDeleteNegative;
   const currentOnDeleteBulk = activeTab === 'master' ? onDeleteBulk : onDeleteBulkNegative;
-  const currentOnDeleteAll = activeTab === 'master' ? onDeleteAll : onDeleteAllNegative;
   const currentOnMoveBulk = activeTab === 'master' ? onMoveBulk : onMoveBulkNegative;
   const currentOnReorder = activeTab === 'master' ? onReorder : onReorderNegative;
   const currentOnDuplicate = activeTab === 'master' ? onDuplicate : onDuplicateNegative;
@@ -184,51 +186,8 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
       </div>
 
       <div className="flex items-center justify-between px-3 py-2 bg-bg-panel border-b border-border-main shrink-0">
-        <div className="flex gap-2 text-[10px] font-mono w-full">
-          {viewMode === 'dropdown' ? (
-            <div className="relative flex-1">
-              <button 
-                onClick={(e) => {
-                  e.currentTarget.nextElementSibling?.classList.toggle('hidden');
-                }}
-                onBlur={(e) => {
-                  // Small delay to allow click on options
-                  setTimeout(() => {
-                    e.target.nextElementSibling?.classList.add('hidden');
-                  }, 150);
-                }}
-                className="w-full flex items-center justify-between bg-bg-input border border-border-main text-text-main p-1.5 focus:outline-none focus:border-border-hover cursor-pointer text-left"
-              >
-                {currentSelectedId ? (() => {
-                  const item = currentList.find(i => i.id === currentSelectedId);
-                  if (!item) return '-- SELECT --';
-                  return (
-                    <span className="truncate flex items-center">
-                      {renderMarkSymbol(item.mark)}
-                      {item.name}
-                    </span>
-                  );
-                })() : '-- SELECT --'}
-                <ChevronDown className="w-3 h-3 ml-2 shrink-0" />
-              </button>
-              <div className="hidden absolute top-full left-0 right-0 mt-1 max-h-[50vh] overflow-y-auto bg-bg-input border border-border-main shadow-xl z-50">
-                {currentList.map(item => (
-                  <div
-                    key={item.id}
-                    onClick={() => {
-                      currentOnSelect(item.id, false);
-                    }}
-                    className={`px-2 py-1.5 cursor-pointer hover:bg-bg-surface transition-colors flex items-center ${item.id === currentSelectedId ? 'bg-bg-surface' : ''}`}
-                  >
-                    {renderMarkSymbol(item.mark)}
-                    <span className="truncate text-text-main">{item.name}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="flex-1 text-text-dim flex items-center">{t('master_presets', lang)}</div>
-          )}
+        <div className="flex items-center gap-2 text-[10px] font-mono w-full min-w-0">
+          <div className="flex-1 min-w-0 text-text-dim flex items-center truncate">{t('master_presets', lang)}</div>
           <div className="flex items-center gap-1.5 shrink-0">
             {onImportFileSelect && (
               <label 
@@ -279,6 +238,55 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
           </div>
         </div>
       </div>
+
+      {viewMode === 'dropdown' && (
+        <div className="px-3 py-2 bg-bg-panel border-b border-border-main shrink-0">
+          <div className="relative w-full min-w-0 text-[10px] font-mono">
+            <button 
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.nextElementSibling?.classList.toggle('hidden');
+              }}
+              onBlur={(e) => {
+                const menu = e.currentTarget.nextElementSibling;
+                setTimeout(() => {
+                  menu?.classList.add('hidden');
+                }, 150);
+              }}
+              className="w-full min-w-0 flex items-center justify-between bg-bg-input border border-border-main text-text-main p-1.5 focus:outline-none focus:border-border-hover cursor-pointer text-left overflow-hidden"
+            >
+              {currentSelectedId ? (() => {
+                const item = currentList.find(i => i.id === currentSelectedId);
+                if (!item) return <span className="truncate flex-1 min-w-0">-- SELECT --</span>;
+                return (
+                  <span className="flex-1 min-w-0 flex items-center overflow-hidden">
+                    {renderMarkSymbol(item.mark)}
+                    <span className="truncate">{item.name}</span>
+                  </span>
+                );
+              })() : <span className="truncate flex-1 min-w-0">-- SELECT --</span>}
+              <ChevronDown className="w-3 h-3 ml-2 shrink-0" />
+            </button>
+            <div className="hidden absolute top-full left-0 right-0 mt-1 max-h-[50vh] overflow-y-auto overflow-x-hidden sidebar-scrollbar bg-bg-input border border-border-main shadow-xl z-50">
+              {currentList.map(item => (
+                <div
+                  key={item.id}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    currentOnSelect(item.id, false);
+                    e.currentTarget.parentElement?.classList.add('hidden');
+                  }}
+                  className={`px-2 py-1.5 cursor-pointer hover:bg-bg-surface transition-colors flex items-center min-w-0 overflow-hidden ${item.id === currentSelectedId ? 'bg-bg-surface' : ''}`}
+                  title={item.name}
+                >
+                  {renderMarkSymbol(item.mark)}
+                  <span className="truncate flex-1 min-w-0 text-text-main">{item.name}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="p-2 border-b border-border-main bg-bg-panel shrink-0 z-10 shadow-sm">
         <div className={`flex flex-wrap items-center gap-2 bg-bg-surface p-2 border ${bulkSelectedIds.size > 0 ? "border-border-hover" : "border-border-main"} shrink-0 min-h-[42px]`}>
@@ -387,17 +395,34 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
                   }}
                   value=""
                   disabled={bulkSelectedIds.size === 0}
-                  className="flex-1 min-w-[70px] bg-bg-input hover:bg-bg-surface border border-border-main hover:border-text-dim text-text-main text-[10px] font-mono px-2 py-1 outline-none transition-colors cursor-pointer disabled:opacity-50"
+                  className="flex-1 min-w-0 max-w-full bg-bg-input hover:bg-bg-surface border border-border-main hover:border-text-dim text-text-main text-[10px] font-mono px-2 py-1 outline-none transition-colors cursor-pointer disabled:opacity-50 truncate"
                 >
                   <option value="" disabled className="bg-bg-panel text-text-dim">Copy to Parts...</option>
                   <option value="default" className="bg-bg-panel text-text-main">{t('save_as_part', lang)}...</option>
                   {uniqueCategories && uniqueCategories.length > 0 && <option disabled className="bg-bg-panel text-text-dim">──────────</option>}
                   {uniqueCategories?.map(([cat, sec]) => (
                     <option key={`${sec}:${cat}`} value={`${sec}:${cat}`} className="bg-bg-panel text-text-main">
-                      {t(cat as any, lang) || cat} ({getSectionDisplayName(sec, undefined, lang)})
+                      {t(cat as any, lang) || cat} ({getSectionDisplayName(sec, customSectionNames, lang, workspaceMode)})
                     </option>
                   ))}
                 </select>
+              )}
+
+              {onMoveBulkToOtherMode && (
+                <button
+                  type="button"
+                  disabled={bulkSelectedIds.size === 0}
+                  onClick={() => {
+                    if (bulkSelectedIds.size === 0) return;
+                    onMoveBulkToOtherMode(Array.from(bulkSelectedIds), activeTab);
+                    setBulkSelectedIds(new Set());
+                  }}
+                  className="flex items-center gap-1 px-2 py-1 bg-bg-input hover:bg-bg-panel border border-border-main text-[10px] font-mono text-text-main font-bold transition-colors whitespace-nowrap disabled:opacity-50"
+                  title={lang === 'en' ? `Move selected to ${otherModeLabel}` : `選択項目を「${otherModeLabel}」へ移動`}
+                >
+                  <ArrowRightLeft className="w-3 h-3" />
+                  <span>{`→ ${otherModeLabel}`}</span>
+                </button>
               )}
               
               <button onClick={() => setConfirmDeleteBulk(true)} disabled={bulkSelectedIds.size === 0} className="flex items-center gap-1 px-2 py-1 bg-transparent hover:bg-red-500/10 border border-red-500/50 text-[10px] font-mono text-red-500 transition-colors whitespace-nowrap disabled:opacity-50">
@@ -409,7 +434,7 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
               </button>
             </div>
       </div>
-      <div className="flex-1 overflow-y-scroll p-2 space-y-2 bg-bg-panel relative">
+      <div className="flex-1 overflow-y-scroll sidebar-scrollbar p-2 space-y-2 bg-bg-panel relative">
         {currentList.filter(item => viewMode === 'list' || item.id === currentSelectedId).map((item, index) => {
           const isSelected = currentSelectedId === item.id;
           const isNegative = activeTab === 'negative';
@@ -514,18 +539,18 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
                 currentOnSelect(item.id);
               }}
             >
-              <div className="flex justify-between items-start">
-                <div className="flex items-start gap-2">
+              <div className="flex justify-between items-start min-w-0">
+                <div className="flex items-start gap-2 min-w-0 flex-1">
                   {viewMode === 'list' && (
                     <input 
                       type="checkbox"
                       checked={bulkSelectedIds.has(item.id)}
                       onChange={(e) => handleToggleBulk(item.id, e as any)}
                       onClick={(e) => e.stopPropagation()}
-                      className="mt-0.5 cursor-pointer accent-gray-600"
+                      className="mt-0.5 cursor-pointer accent-gray-600 shrink-0"
                     />
                   )}
-                  <div className={`text-[13px] font-bold font-mono pr-6 flex items-center flex-wrap ${isSelected ? 'text-text-main' : 'text-text-dim'}`}>
+                  <div className={`text-[13px] font-bold font-mono pr-6 flex items-center flex-wrap min-w-0 break-all ${isSelected ? 'text-text-main' : 'text-text-dim'}`}>
                     {renderMarkSymbol(item.mark)}
                     {item.name.toUpperCase()}
                     {item.negativeContent !== undefined && <span className="ml-2 text-[8px] bg-accent-main text-white px-1 py-0.5">SET</span>}
@@ -637,11 +662,6 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
         <button onClick={() => setConfirmAdd(true)} className="flex-1 py-2 bg-bg-input hover:bg-bg-surface border border-border-main text-[11px] font-mono font-bold text-text-main transition-colors flex items-center justify-center gap-1.5">
           <Plus className="w-3.5 h-3.5" /> {t('add_master', lang)}
         </button>
-        {currentOnDeleteAll && (
-          <button onClick={() => setConfirmDeleteAllState(true)} className="py-2 px-3 bg-bg-input border border-red-500/40 text-[11px] font-mono font-bold text-red-500 hover:text-white hover:bg-red-500 transition-colors">
-            {t('delete_all', lang)}
-          </button>
-        )}
       </div>
 
       <ConfirmModal
@@ -676,16 +696,6 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
           setConfirmDeleteBulk(false);
         }}
         onCancel={() => setConfirmDeleteBulk(false)}
-        lang={lang}
-      />
-      <ConfirmModal
-        isOpen={confirmDeleteAllState}
-        message={t('confirm_delete_all', lang)}
-        onConfirm={() => {
-          if (currentOnDeleteAll) currentOnDeleteAll();
-          setConfirmDeleteAllState(false);
-        }}
-        onCancel={() => setConfirmDeleteAllState(false)}
         lang={lang}
       />
     </>

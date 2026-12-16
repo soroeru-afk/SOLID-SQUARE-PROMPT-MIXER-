@@ -1,19 +1,28 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { VariationPart } from '../types';
+import { MixerCombination, VariationPart, WorkspaceMode } from '../types';
 import { Accordion } from './Accordion';
 import { ConfirmModal } from './ConfirmModal';
 import { AddModal } from './AddModal';
-import { User, Pencil, Trash2, Check, X, Plus, ChevronUp, ChevronDown, ChevronRight, ChevronsUp, ChevronsDown, ArrowLeftToLine, ArrowRightToLine, Copy, Pin, Upload, Download, CheckSquare, Square } from 'lucide-react';
+import { Pencil, Trash2, Check, X, Plus, ChevronUp, ChevronDown, ChevronRight, ChevronsUp, ChevronsDown, ArrowLeftToLine, ArrowRightLeft, Copy, Pin, Upload, Download, CheckSquare, Square, SlidersHorizontal } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Language, t } from '../i18n';
 import { AttributeMixer } from './AttributeMixer';
 import { DuplicateSearchModal } from './DuplicateSearchModal';
-import { Search, Combine, MoreHorizontal } from 'lucide-react';
+import { Search, MoreHorizontal } from 'lucide-react';
 import { AutoResizeTextarea } from './AutoResizeTextarea';
 import { getOrderedCategories, getSectionDisplayName } from '../utils/categoryUtils';
 import { safeStorage } from '../utils/safeStorage';
 
 interface VariationColumnProps {
+  workspaceMode?: WorkspaceMode;
+  otherModeSectionNames?: Record<number, string>;
+  sectionOrder?: number[];
+  onChangeSectionOrder?: (nextOrder: number[]) => void;
+  onMovePartsToOtherMode?: (partIds: string[], targetSection: number) => void;
+  onMoveCategoriesToOtherMode?: (items: { section: number; name: string }[]) => void;
+  mixerCombinations?: MixerCombination[];
+  onUpdateMixerCombinations?: (updater: MixerCombination[] | ((prev: MixerCombination[]) => MixerCombination[])) => void;
+  onImportLegacyMixerToParts?: (parts: VariationPart[], categories: { name: string; section: number }[]) => void;
   parts: VariationPart[];
   customCategories?: { name: string, section: number }[];
   customSectionNames?: Record<number, string>;
@@ -36,12 +45,8 @@ interface VariationColumnProps {
   onReorderCategory?: (draggedSection: number, draggedCat: string, targetSection: number, targetCat?: string) => void;
   onReorder?: (draggedId: string, targetId: string) => void;
   onCopyToMaster?: (part: VariationPart) => void;
-  onCopyToMixer?: (part: VariationPart) => void;
   onCopyBulkToMaster?: (items: VariationPart[]) => void;
-  onCopyBulkToMixer?: (items: VariationPart[]) => void;
   onMixAttributes?: (pos: string, neg: string) => void;
-  onInsertText?: (text: string, isNegative?: boolean) => void;
-  onCopyToParts?: (parts: VariationPart[], categories: { name: string, section: number }[]) => { added: number, skipped: number };
   lang: Language;
   theme: string;
   activeTab?: 'parts' | 'mixer';
@@ -52,7 +57,7 @@ interface VariationColumnProps {
 }
 
 export const VariationColumn: React.FC<VariationColumnProps> = ({ 
-  parts, customCategories = [], customSectionNames = {}, onRenameSection, selectedIds, onTogglePart, onTogglePin, onTogglePartNegative, onAdd, onUpdate, onDuplicate, onDelete, onDeleteBulk, onDeleteAll, onAddCategory, onRenameCategory, onDeleteCategory, onDeleteCategoriesBulk, onMoveCategoriesBulk, onReorderCategory, onReorder, onCopyToMaster, onCopyToMixer, onCopyBulkToMaster, onCopyBulkToMixer, onMixAttributes, onInsertText, onCopyToParts, lang, theme, activeTab = 'parts', setActiveTab, onExport, onImportFileSelect, children
+  workspaceMode = 'character' as WorkspaceMode, otherModeSectionNames = {}, sectionOrder: sectionOrderProp, onChangeSectionOrder, onMovePartsToOtherMode, onMoveCategoriesToOtherMode, mixerCombinations = [], onUpdateMixerCombinations, onImportLegacyMixerToParts, parts, customCategories = [], customSectionNames = {}, onRenameSection, selectedIds, onTogglePart, onTogglePin, onTogglePartNegative, onAdd, onUpdate, onDuplicate, onDelete, onDeleteBulk, onDeleteAll, onAddCategory, onRenameCategory, onDeleteCategory, onDeleteCategoriesBulk, onMoveCategoriesBulk, onReorderCategory, onReorder, onCopyToMaster, onCopyBulkToMaster, onMixAttributes, lang, theme, activeTab = 'parts', setActiveTab, onExport, onImportFileSelect, children
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isDuplicateModalOpen, setIsDuplicateModalOpen] = useState(false);
@@ -80,17 +85,47 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   const [confirmAddData, setConfirmAddData] = useState<{ category: string, section: number } | null>(null);
   const [confirmAddCategoryData, setConfirmAddCategoryData] = useState<number | null>(null);
   const [confirmDeleteCategoryData, setConfirmDeleteCategoryData] = useState<{ section: number, name: string } | null>(null);
+  const [confirmBulkMoveCategoriesOtherMode, setConfirmBulkMoveCategoriesOtherMode] = useState(false);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
-  const [confirmDeleteAllState, setConfirmDeleteAllState] = useState(false);
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<{message: string, action: () => void} | null>(null);
 
-  const [sectionOrder, setSectionOrder] = useState<number[]>(() => {
-    const saved = safeStorage.getItem('variation_section_order');
-    let parsed = saved ? JSON.parse(saved) : [1, 2, 3, 4, 5];
+  const otherMode: WorkspaceMode = workspaceMode === 'character' ? 'object_space' : 'character';
+  const otherModeLabel = otherMode === 'character' ? t('workspace_character', lang) : t('workspace_object_space', lang);
+
+  const [internalSectionOrder, setInternalSectionOrder] = useState<number[]>(() => {
+    let parsed: number[] = [1, 2, 3, 4, 5];
+    try {
+      const saved = safeStorage.getItem(workspaceMode === 'character' ? 'variation_section_order' : `variation_section_order_${workspaceMode}`);
+      if (saved) {
+        const p = JSON.parse(saved);
+        if (Array.isArray(p) && p.length > 0) parsed = p;
+      }
+    } catch (e) {}
     if (!parsed.includes(5)) parsed.push(5);
     return parsed;
   });
+
+  const sectionOrder = sectionOrderProp && sectionOrderProp.length > 0 ? sectionOrderProp : internalSectionOrder;
+  const updateSectionOrder = (updater: (prev: number[]) => number[]) => {
+    const next = updater(sectionOrder);
+    if (onChangeSectionOrder) {
+      onChangeSectionOrder(next);
+    } else {
+      setInternalSectionOrder(next);
+      safeStorage.setItem(workspaceMode === 'character' ? 'variation_section_order' : `variation_section_order_${workspaceMode}`, JSON.stringify(next));
+      window.dispatchEvent(new Event('variation_section_order_updated'));
+    }
+  };
+
+  useEffect(() => {
+    setBulkSelectedIds(new Set());
+    setSelectedDeleteCategories(new Set());
+    setIsCatSelectDeleteMode(false);
+    setEditingId(null);
+    setEditingCategory(null);
+    setEditingSectionId(null);
+  }, [workspaceMode]);
 
   const uniqueCategories = useMemo(() => {
     return getOrderedCategories(parts, customCategories, sectionOrder);
@@ -109,14 +144,14 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
       e.target.value = ''; // reset
       return;
     }
-    
-    if (val === 'copy_to_mixer') {
-      if (onCopyBulkToMixer) {
-        const itemsToCopy = parts.filter(p => bulkSelectedIds.has(p.id));
-        onCopyBulkToMixer(itemsToCopy);
+
+    if (val.startsWith('other_mode:')) {
+      const targetSec = Number(val.slice('other_mode:'.length)) || 5;
+      if (onMovePartsToOtherMode) {
+        onMovePartsToOtherMode(Array.from(bulkSelectedIds), targetSec);
       }
       setBulkSelectedIds(new Set());
-      e.target.value = ''; // reset
+      e.target.value = '';
       return;
     }
 
@@ -184,15 +219,13 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
       return;
     }
     if (draggedSection !== null && draggedSection !== targetSectionId) {
-      setSectionOrder(prev => {
+      updateSectionOrder(prev => {
         const fromIdx = prev.indexOf(draggedSection);
         const toIdx = prev.indexOf(targetSectionId);
         if (fromIdx < 0 || toIdx < 0) return prev;
         const next = [...prev];
         const [moved] = next.splice(fromIdx, 1);
         next.splice(toIdx, 0, moved);
-        safeStorage.setItem('variation_section_order', JSON.stringify(next));
-        window.dispatchEvent(new Event('variation_section_order_updated'));
         return next;
       });
     }
@@ -310,26 +343,93 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   const [expandId, setExpandId] = useState(0);
   const [collapseId, setCollapseId] = useState(0);
 
-  const [collapsedSections, setCollapsedSections] = useState<Record<number, boolean>>(() => {
-    const saved = safeStorage.getItem('variation_collapsed_sections');
-    return saved ? JSON.parse(saved) : {};
-  });
+  const loadCollapsedSectionsForMode = (targetMode: WorkspaceMode): Record<number, boolean> => {
+    try {
+      const key = targetMode === 'character' ? 'variation_collapsed_sections' : `variation_collapsed_sections_${targetMode}`;
+      const saved = safeStorage.getItem(key);
+      return saved ? JSON.parse(saved) : {};
+    } catch (e) {
+      return {};
+    }
+  };
+
+  const loadOpenCategoriesForMode = (targetMode: WorkspaceMode): Record<string, boolean> => {
+    try {
+      const key = targetMode === 'character' ? 'variation_open_categories_character' : `variation_open_categories_${targetMode}`;
+      const saved = safeStorage.getItem(key);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      }
+    } catch (e) {}
+    return {};
+  };
+
+  const loadExpandLevelForMode = (targetMode: WorkspaceMode): number => {
+    try {
+      const levelKey = targetMode === 'character' ? 'variation_expand_level_character' : `variation_expand_level_${targetMode}`;
+      const savedLevel = safeStorage.getItem(levelKey);
+      if (savedLevel === '0' || savedLevel === '1' || savedLevel === '2') {
+        return Number(savedLevel);
+      }
+      const collapsed = loadCollapsedSectionsForMode(targetMode);
+      const allClosed = [1, 2, 3, 4, 5].every(id => collapsed[id]);
+      if (allClosed) return 0;
+    } catch (e) {}
+    return 1;
+  };
+
+  const [collapsedSectionsByMode, setCollapsedSectionsByMode] = useState<Record<WorkspaceMode, Record<number, boolean>>>(() => ({
+    character: loadCollapsedSectionsForMode('character'),
+    object_space: loadCollapsedSectionsForMode('object_space'),
+  }));
+  const collapsedSections = collapsedSectionsByMode[workspaceMode];
+  const setCollapsedSections = (
+    updater: Record<number, boolean> | ((prev: Record<number, boolean>) => Record<number, boolean>)
+  ) => {
+    setCollapsedSectionsByMode(prev => ({
+      ...prev,
+      [workspaceMode]: typeof updater === 'function' ? updater(prev[workspaceMode]) : updater,
+    }));
+  };
+
+  const [openCategoriesByMode, setOpenCategoriesByMode] = useState<Record<WorkspaceMode, Record<string, boolean>>>(() => ({
+    character: loadOpenCategoriesForMode('character'),
+    object_space: loadOpenCategoriesForMode('object_space'),
+  }));
+  const openCategories = openCategoriesByMode[workspaceMode];
+  const setOpenCategories = (
+    updater: Record<string, boolean> | ((prev: Record<string, boolean>) => Record<string, boolean>)
+  ) => {
+    setOpenCategoriesByMode(prev => ({
+      ...prev,
+      [workspaceMode]: typeof updater === 'function' ? updater(prev[workspaceMode]) : updater,
+    }));
+  };
+
+  const [expandLevelByMode, setExpandLevelByMode] = useState<Record<WorkspaceMode, number>>(() => ({
+    character: loadExpandLevelForMode('character'),
+    object_space: loadExpandLevelForMode('object_space'),
+  }));
+  const expandLevel = expandLevelByMode[workspaceMode];
+  const setExpandLevel = (next: number) => {
+    setExpandLevelByMode(prev => ({ ...prev, [workspaceMode]: next }));
+  };
 
   useEffect(() => {
-    safeStorage.setItem('variation_collapsed_sections', JSON.stringify(collapsedSections));
-  }, [collapsedSections]);
+    safeStorage.setItem('variation_collapsed_sections', JSON.stringify(collapsedSectionsByMode.character));
+    safeStorage.setItem('variation_collapsed_sections_object_space', JSON.stringify(collapsedSectionsByMode.object_space));
+  }, [collapsedSectionsByMode]);
 
-  const [expandLevel, setExpandLevel] = useState<number>(() => {
-    const saved = safeStorage.getItem('variation_collapsed_sections');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        const allClosed = [1, 2, 3, 4, 5].every(id => parsed[id]);
-        if (allClosed) return 0;
-      } catch (e) {}
-    }
-    return 1;
-  });
+  useEffect(() => {
+    safeStorage.setItem('variation_open_categories_character', JSON.stringify(openCategoriesByMode.character));
+    safeStorage.setItem('variation_open_categories_object_space', JSON.stringify(openCategoriesByMode.object_space));
+  }, [openCategoriesByMode]);
+
+  useEffect(() => {
+    safeStorage.setItem('variation_expand_level_character', String(expandLevelByMode.character));
+    safeStorage.setItem('variation_expand_level_object_space', String(expandLevelByMode.object_space));
+  }, [expandLevelByMode]);
 
   const toggleSectionCollapse = (secId: number) => {
     setCollapsedSections(prev => {
@@ -352,6 +452,11 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
       setExpandLevel(1);
     } else if (expandLevel === 1) {
       setCollapsedSections({});
+      const allOpen: Record<string, boolean> = {};
+      orderedCategoryKeys.forEach(k => {
+        allOpen[k] = true;
+      });
+      setOpenCategories(allOpen);
       setExpandId(prev => prev + 1);
       setExpandLevel(2);
     } else {
@@ -360,6 +465,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
         allCollapsed[secId] = true;
       });
       setCollapsedSections(allCollapsed);
+      setOpenCategories({});
       setCollapseId(prev => prev + 1);
       setExpandLevel(0);
     }
@@ -368,6 +474,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   const handleCollapsePrev = () => {
     if (expandLevel === 2) {
       setCollapsedSections({});
+      setOpenCategories({});
       setCollapseId(prev => prev + 1);
       setExpandLevel(1);
     } else {
@@ -376,6 +483,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
         allCollapsed[secId] = true;
       });
       setCollapsedSections(allCollapsed);
+      setOpenCategories({});
       setCollapseId(prev => prev + 1);
       setExpandLevel(0);
     }
@@ -393,21 +501,22 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   
   useEffect(() => {
     const handleImport = () => {
-      const saved = safeStorage.getItem('variation_section_order');
+      if (onChangeSectionOrder) return;
+      const saved = safeStorage.getItem(workspaceMode === 'character' ? 'variation_section_order' : `variation_section_order_${workspaceMode}`);
       if (saved) {
         try { 
           let parsed = JSON.parse(saved); 
           if (!parsed.includes(5)) parsed.push(5);
-          setSectionOrder(parsed); 
+          setInternalSectionOrder(parsed); 
         } catch (e) {}
       }
     };
     window.addEventListener('attributeMixerDataImported', handleImport);
     return () => window.removeEventListener('attributeMixerDataImported', handleImport);
-  }, []);
+  }, [onChangeSectionOrder, workspaceMode]);
   
   const moveSection = (secId: number, direction: 'up' | 'down') => {
-    setSectionOrder(prev => {
+    updateSectionOrder(prev => {
       const idx = prev.indexOf(secId);
       if (idx < 0) return prev;
       const next = [...prev];
@@ -416,8 +525,6 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
       } else if (direction === 'down' && idx < prev.length - 1) {
         [next[idx+1], next[idx]] = [next[idx], next[idx+1]];
       }
-      safeStorage.setItem('variation_section_order', JSON.stringify(next));
-      window.dispatchEvent(new Event('variation_section_order_updated'));
       return next;
     });
   };
@@ -426,11 +533,11 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   // Group by Section, then Category
   const groupedParts = useMemo(() => {
     const sections = {
-      1: { name: customSectionNames[1] || t('sec_composition' as any, lang), categories: {} as Record<string, VariationPart[]> },
-      2: { name: customSectionNames[2] || t('sec_pose' as any, lang), categories: {} as Record<string, VariationPart[]> },
-      3: { name: customSectionNames[3] || t('sec_details' as any, lang), categories: {} as Record<string, VariationPart[]> },
-      4: { name: customSectionNames[4] || t('sec_context' as any, lang), categories: {} as Record<string, VariationPart[]> },
-      5: { name: customSectionNames[5] || t('sec_others' as any, lang), categories: {} as Record<string, VariationPart[]> },
+      1: { name: getSectionDisplayName(1, customSectionNames, lang, workspaceMode), categories: {} as Record<string, VariationPart[]> },
+      2: { name: getSectionDisplayName(2, customSectionNames, lang, workspaceMode), categories: {} as Record<string, VariationPart[]> },
+      3: { name: getSectionDisplayName(3, customSectionNames, lang, workspaceMode), categories: {} as Record<string, VariationPart[]> },
+      4: { name: getSectionDisplayName(4, customSectionNames, lang, workspaceMode), categories: {} as Record<string, VariationPart[]> },
+      5: { name: getSectionDisplayName(5, customSectionNames, lang, workspaceMode), categories: {} as Record<string, VariationPart[]> },
     };
 
     customCategories.forEach(cat => {
@@ -451,7 +558,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
 
     // Sorting removed so users can fully freely reorder items including pinned ones
     return sections;
-  }, [filteredParts, customCategories, customSectionNames, lang]);
+  }, [filteredParts, customCategories, customSectionNames, lang, workspaceMode]);
 
   const orderedCategoryKeys = useMemo(() => {
     const keys: string[] = [];
@@ -494,7 +601,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
               onClick={() => setActiveTab('mixer')}
               className={`flex-1 flex justify-center items-center gap-1 py-1.5 px-2 border font-mono font-bold whitespace-nowrap transition-colors ${activeTab === 'mixer' ? 'btn-peper-orange bg-text-main text-bg-base border-text-main' : 'bg-bg-input text-text-dim border-border-main hover:text-text-main hover:bg-bg-surface'}`}
             >
-              <User size={12} /> {t('prompt_mixer', lang)}
+              <SlidersHorizontal size={12} /> {t('prompt_mixer', lang)}
             </button>
           )}
         </div>
@@ -553,13 +660,21 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
           >
             <option value="" disabled className="bg-bg-panel text-text-dim">Move to...</option>
             <option value="copy_to_master" className="bg-bg-panel text-text-main">{t('copy_to_master_prompts', lang)}</option>
-            <option value="copy_to_mixer" className="bg-bg-panel text-text-main">➡ {lang === 'en' ? 'Copy to Prompt Mixer' : 'プロンプトミキサーへコピー'}</option>
             <option disabled className="bg-bg-panel text-text-dim">──────────</option>
             {uniqueCategories.map(([cat, sec]) => (
               <option key={`${sec}:${cat}`} value={`${sec}:${cat}`} className="bg-bg-panel text-text-main">
-                {t(cat as any, lang) || cat} ({getSectionDisplayName(sec, customSectionNames, lang)})
+                {t(cat as any, lang) || cat} ({getSectionDisplayName(sec, customSectionNames, lang, workspaceMode)})
               </option>
             ))}
+            {onMovePartsToOtherMode && (
+              <optgroup label={lang === 'en' ? `Move to [${otherModeLabel}]...` : `別モード [${otherModeLabel}] へ移動...`} className="bg-bg-panel text-text-main">
+                {[1, 2, 3, 4, 5].map(sec => (
+                  <option key={`other_mode:${sec}`} value={`other_mode:${sec}`} className="bg-bg-panel text-text-main">
+                    {`[${otherModeLabel}] ${getSectionDisplayName(sec, otherModeSectionNames, lang, otherMode)}`}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
           <button 
             onClick={handleBulkDelete}
@@ -710,6 +825,18 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
                       </button>
                     </div>
                   )}
+                  {onMoveCategoriesToOtherMode && (
+                    <button
+                      type="button"
+                      disabled={!hasCatSelection}
+                      onClick={() => setConfirmBulkMoveCategoriesOtherMode(true)}
+                      className="px-2 py-1 text-[10px] font-mono font-bold border border-border-main bg-bg-input hover:bg-bg-panel disabled:opacity-40 text-text-main transition-colors flex items-center gap-1 disabled:cursor-not-allowed cursor-pointer"
+                      title={lang === 'en' ? `Move selected categories to ${otherModeLabel}` : `選択したカテゴリーを「${otherModeLabel}」へ移動`}
+                    >
+                      <ArrowRightLeft className="w-3 h-3" />
+                      <span>{lang === 'en' ? `→ ${otherModeLabel}` : `→ ${otherModeLabel}`}</span>
+                    </button>
+                  )}
                   {onDeleteCategoriesBulk && (
                     <button
                       type="button"
@@ -743,7 +870,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
         
         
 
-        <div className="flex-1 overflow-y-scroll pr-2 space-y-4 content-start min-h-0 pb-12">
+        <div className="flex-1 overflow-y-scroll sidebar-scrollbar pr-2 space-y-4 content-start min-h-0 pb-12">
           {sectionOrder.map((secIdNum) => {
             const secId = String(secIdNum);
             const secData = groupedParts[secIdNum as keyof typeof groupedParts];
@@ -882,12 +1009,21 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
                           onDrop={(e) => handleCatDrop(e, category, Number(secId))}
                         >
                         <Accordion 
-                          key={category} 
+                          key={catKey} 
                           title={t(category as any, lang) || category}
                           onEditStart={() => setEditingCategory(category)}
                           onEditEnd={() => setEditingCategory(null)} 
                           badge={totalCount} 
                           defaultOpen={false}
+                          isOpen={searchQuery.trim() ? true : !!openCategories[catKey]}
+                          onToggle={(nextOpen) => {
+                            setOpenCategories(prev => {
+                              const next = { ...prev };
+                              if (nextOpen) next[catKey] = true;
+                              else delete next[catKey];
+                              return next;
+                            });
+                          }}
                           expandId={expandId}
                           collapseId={collapseId}
                           showDragHandle={!isCatSelectDeleteMode}
@@ -1109,13 +1245,6 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
                                         <ArrowLeftToLine className="w-3 h-3" />
                                       </button>
                                       <button 
-                                        onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (onCopyToMixer) onCopyToMixer(part); }}
-                                        className="text-text-dim hover:text-text-main p-1 bg-bg-panel border border-border-main"
-                                        title="Copy to Prompt Mixer"
-                                      >
-                                        <ArrowLeftToLine className="w-3 h-3" style={{ transform: 'rotate(180deg)' }} />
-                                      </button>
-                                      <button 
                                         onClick={(e) => {
                                           e.preventDefault();
                                           e.stopPropagation();
@@ -1224,25 +1353,22 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
         </div>
       </div>
 
-      {onDeleteAll && (
-        <div className="p-3 bg-bg-panel border-t border-border-main shrink-0">
-          <button onClick={() => setConfirmDeleteAllState(true)} className="w-full py-2 bg-bg-input border border-dashed border-red-500/30 text-[11px] font-mono text-red-500/70 hover:text-red-500 hover:bg-red-500/10 transition-colors">
-            {t('delete_all', lang)}
-          </button>
-        </div>
-      )}
       </>
       ) : activeTab === 'mixer' ? (
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
           <AttributeMixer 
+            mode={workspaceMode}
+            parts={parts}
+            customCategories={customCategories}
+            customSectionNames={customSectionNames}
+            sectionOrder={sectionOrder}
+            combinations={mixerCombinations}
+            onUpdateCombinations={onUpdateMixerCombinations || (() => {})}
             onApply={onMixAttributes || (() => {})} 
-            onInsertText={onInsertText} 
-            onCopyToParts={onCopyToParts} 
+            onImportLegacyMixerToParts={onImportLegacyMixerToParts}
+            onGoToParts={() => setActiveTab?.('parts')}
             theme={theme} 
             lang={lang} 
-            existingParts={parts} 
-            customSectionNames={customSectionNames} 
-            customCategories={customCategories} 
           />
         </div>
       ) : (
@@ -1324,13 +1450,29 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
         lang={lang}
       />
       <ConfirmModal
-        isOpen={confirmDeleteAllState}
-        message={t('confirm_delete_all', lang)}
+        isOpen={confirmBulkMoveCategoriesOtherMode}
+        message={
+          lang === 'en'
+            ? `Move ${selectedDeleteCategories.size} selected category(ies) and all their parts to [${otherModeLabel}]?`
+            : `選択した ${selectedDeleteCategories.size} 件のカテゴリー（内のパーツを含む）を「${otherModeLabel}」へ移動しますか？`
+        }
         onConfirm={() => {
-          if (onDeleteAll) onDeleteAll();
-          setConfirmDeleteAllState(false);
+          if (onMoveCategoriesToOtherMode && selectedDeleteCategories.size > 0) {
+            const itemsToMove = Array.from(selectedDeleteCategories).map((k: string) => {
+              const idx = k.indexOf(':::');
+              const sec = Number(k.slice(0, idx));
+              const name = k.slice(idx + 3);
+              return { section: sec, name };
+            });
+            onMoveCategoriesToOtherMode(itemsToMove);
+          }
+          setConfirmBulkMoveCategoriesOtherMode(false);
+          setIsCatSelectDeleteMode(false);
+          setSelectedDeleteCategories(new Set());
+          setLastSelectedDeleteCatIdx(null);
+          setBulkSelectedIds(new Set());
         }}
-        onCancel={() => setConfirmDeleteAllState(false)}
+        onCancel={() => setConfirmBulkMoveCategoriesOtherMode(false)}
         lang={lang}
       />
 <DuplicateSearchModal 

@@ -1,8 +1,8 @@
 import React, { useState, useRef } from 'react';
-import { MasterPrompt } from '../types';
+import { MasterPrompt, WorkspaceMode } from '../types';
 import { ConfirmModal } from './ConfirmModal';
 import { AddModal } from './AddModal';
-import { MoreHorizontal, Pencil, Trash2, Check, X, ChevronUp, ChevronDown, ChevronsUp, ChevronsDown, Plus, List, ArrowRightToLine, ArrowLeftToLine, Copy, Pin, Star, Sparkles, AlertTriangle, Upload, Download } from 'lucide-react';
+import { MoreHorizontal, Pencil, Trash2, Check, X, ChevronUp, ChevronDown, ChevronsUp, ChevronsDown, Plus, List, ArrowRightLeft, Copy, Pin, Star, Sparkles, AlertTriangle, Upload, Download } from 'lucide-react';
 import { Language, t } from '../i18n';
 import { MARK_OPTIONS, renderMarkSymbol } from './MasterColumn';
 import { AutoResizeTextarea } from './AutoResizeTextarea';
@@ -24,12 +24,15 @@ interface MemoColumnProps {
   onReorder?: (startIndex: number, endIndex: number) => void;
   onExport?: () => void;
   onImportFileSelect?: (file: File) => void;
+  workspaceMode?: WorkspaceMode;
+  onMoveBulkToOtherMode?: (ids: string[]) => void;
   lang: Language;
 }
 
 export const MemoColumn: React.FC<MemoColumnProps> = ({ 
-  masters, selectedId, onSelect, onAdd, onImportFiles, onUpdate, onDuplicate, onDelete, onDeleteBulk, onDeleteAll, onMoveBulk, onReorder, onExport, onImportFileSelect, lang, theme 
+  masters, selectedId, onSelect, onAdd, onImportFiles, onUpdate, onDuplicate, onDelete, onDeleteBulk, onDeleteAll, onMoveBulk, onReorder, onExport, onImportFileSelect, workspaceMode = 'character', onMoveBulkToOtherMode, lang, theme 
 }) => {
+  const otherModeLabel = workspaceMode === 'character' ? t('workspace_object_space', lang) : t('workspace_character', lang);
   const [viewMode, setViewMode] = useState<'list' | 'dropdown'>('list');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -43,7 +46,6 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
   const [confirmAdd, setConfirmAdd] = useState(false);
   const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(new Set());
   const [confirmDeleteBulk, setConfirmDeleteBulk] = useState(false);
-  const [confirmDeleteAllState, setConfirmDeleteAllState] = useState(false);
   const [isDragOverFiles, setIsDragOverFiles] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -54,7 +56,6 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
   const currentOnUpdate = onUpdate;
   const currentOnDelete = onDelete;
   const currentOnDeleteBulk = onDeleteBulk;
-  const currentOnDeleteAll = onDeleteAll;
   const currentOnMoveBulk = onMoveBulk;
   const currentOnReorder = onReorder;
 
@@ -249,51 +250,8 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
       
 
       <div className="flex items-center justify-between px-3 py-2 bg-bg-panel border-b border-border-main shrink-0">
-        <div className="flex gap-2 text-[10px] font-mono w-full">
-          {viewMode === 'dropdown' ? (
-            <div className="relative flex-1">
-              <button 
-                onClick={(e) => {
-                  e.currentTarget.nextElementSibling?.classList.toggle('hidden');
-                }}
-                onBlur={(e) => {
-                  // Small delay to allow click on options
-                  setTimeout(() => {
-                    e.target.nextElementSibling?.classList.add('hidden');
-                  }, 150);
-                }}
-                className="w-full flex items-center justify-between bg-bg-input border border-border-main text-text-main p-1.5 focus:outline-none focus:border-border-hover cursor-pointer text-left"
-              >
-                {currentSelectedId ? (() => {
-                  const item = currentList.find(i => i.id === currentSelectedId);
-                  if (!item) return '-- SELECT --';
-                  return (
-                    <span className="truncate flex items-center">
-                      {renderMarkSymbol(item.mark)}
-                      {item.name}
-                    </span>
-                  );
-                })() : '-- SELECT --'}
-                <ChevronDown className="w-3 h-3 ml-2 shrink-0" />
-              </button>
-              <div className="hidden absolute top-full left-0 right-0 mt-1 max-h-[50vh] overflow-y-auto bg-bg-input border border-border-main shadow-xl z-50">
-                {currentList.map(item => (
-                  <div
-                    key={item.id}
-                    onClick={() => {
-                      currentOnSelect(item.id, true);
-                    }}
-                    className={`px-2 py-1.5 cursor-pointer hover:bg-bg-surface transition-colors flex items-center ${item.id === currentSelectedId ? 'bg-bg-surface' : ''}`}
-                  >
-                    {renderMarkSymbol(item.mark)}
-                    <span className="truncate text-text-main">{item.name}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="flex-1 text-text-dim flex items-center font-bold tracking-wider">{t('prompt_memo', lang)}</div>
-          )}
+        <div className="flex items-center gap-2 text-[10px] font-mono w-full min-w-0">
+          <div className="flex-1 min-w-0 text-text-dim flex items-center font-bold tracking-wider truncate">{t('prompt_memo', lang)}</div>
           <div className="flex items-center gap-1.5 shrink-0">
             {onImportFileSelect && (
               <label 
@@ -344,6 +302,55 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
           </div>
         </div>
       </div>
+
+      {viewMode === 'dropdown' && (
+        <div className="px-3 py-2 bg-bg-panel border-b border-border-main shrink-0">
+          <div className="relative w-full min-w-0 text-[10px] font-mono">
+            <button 
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.nextElementSibling?.classList.toggle('hidden');
+              }}
+              onBlur={(e) => {
+                const menu = e.currentTarget.nextElementSibling;
+                setTimeout(() => {
+                  menu?.classList.add('hidden');
+                }, 150);
+              }}
+              className="w-full min-w-0 flex items-center justify-between bg-bg-input border border-border-main text-text-main p-1.5 focus:outline-none focus:border-border-hover cursor-pointer text-left overflow-hidden"
+            >
+              {currentSelectedId ? (() => {
+                const item = currentList.find(i => i.id === currentSelectedId);
+                if (!item) return <span className="truncate flex-1 min-w-0">-- SELECT --</span>;
+                return (
+                  <span className="flex-1 min-w-0 flex items-center overflow-hidden">
+                    {renderMarkSymbol(item.mark)}
+                    <span className="truncate">{item.name}</span>
+                  </span>
+                );
+              })() : <span className="truncate flex-1 min-w-0">-- SELECT --</span>}
+              <ChevronDown className="w-3 h-3 ml-2 shrink-0" />
+            </button>
+            <div className="hidden absolute top-full left-0 right-0 mt-1 max-h-[50vh] overflow-y-auto overflow-x-hidden sidebar-scrollbar bg-bg-input border border-border-main shadow-xl z-50">
+              {currentList.map(item => (
+                <div
+                  key={item.id}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    currentOnSelect(item.id, true);
+                    e.currentTarget.parentElement?.classList.add('hidden');
+                  }}
+                  className={`px-2 py-1.5 cursor-pointer hover:bg-bg-surface transition-colors flex items-center min-w-0 overflow-hidden ${item.id === currentSelectedId ? 'bg-bg-surface' : ''}`}
+                  title={item.name}
+                >
+                  {renderMarkSymbol(item.mark)}
+                  <span className="truncate flex-1 min-w-0 text-text-main">{item.name}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {bulkSelectedIds.size > 0 && viewMode === 'list' && (
         <div className="p-2 border-b border-border-main bg-bg-panel shrink-0 z-10 shadow-sm">
@@ -397,6 +404,21 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
               </div>
             )}
 
+            {onMoveBulkToOtherMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  onMoveBulkToOtherMode(Array.from(bulkSelectedIds));
+                  setBulkSelectedIds(new Set());
+                }}
+                className="flex items-center gap-1 px-2 py-1 bg-bg-input hover:bg-bg-panel border border-border-main text-[10px] font-mono text-text-main font-bold transition-colors whitespace-nowrap"
+                title={lang === 'en' ? `Move selected memos to ${otherModeLabel}` : `選択メモを「${otherModeLabel}」へ移動`}
+              >
+                <ArrowRightLeft className="w-3 h-3" />
+                <span>{`→ ${otherModeLabel}`}</span>
+              </button>
+            )}
+
             <button onClick={() => setConfirmDeleteBulk(true)} className="flex items-center gap-1 px-2 py-1 bg-transparent hover:bg-red-500/10 border border-red-500/50 text-[10px] font-mono text-red-500 transition-colors whitespace-nowrap">
               <Trash2 className="w-3 h-3" /> DELETE
             </button>
@@ -412,7 +434,7 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
         onDragOver={handleFileDragOver}
         onDragLeave={handleFileDragLeave}
         onDrop={handleFileDrop}
-        className="flex-1 overflow-y-scroll p-2 space-y-2 bg-bg-panel relative"
+        className="flex-1 overflow-y-scroll sidebar-scrollbar p-2 space-y-2 bg-bg-panel relative"
       >
         {isDragOverFiles && (
           <div className="absolute inset-0 bg-accent-main/10 backdrop-blur-[1px] border-2 border-dashed border-accent-main z-40 flex flex-col items-center justify-center p-4 text-center pointer-events-none">
@@ -517,18 +539,18 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
                 currentOnSelect(item.id);
               }}
             >
-              <div className="flex justify-between items-start">
-                <div className="flex items-start gap-2">
+              <div className="flex justify-between items-start min-w-0">
+                <div className="flex items-start gap-2 min-w-0 flex-1">
                   {viewMode === 'list' && (
                     <input 
                       type="checkbox"
                       checked={bulkSelectedIds.has(item.id)}
                       onChange={(e) => handleToggleBulk(item.id, e as any)}
                       onClick={(e) => e.stopPropagation()}
-                      className="mt-0.5 cursor-pointer accent-gray-600"
+                      className="mt-0.5 cursor-pointer accent-gray-600 shrink-0"
                     />
                   )}
-                  <div className={`text-[13px] font-bold font-mono pr-6 flex items-center flex-wrap ${isSelected ? 'text-text-main' : 'text-text-dim'}`}>
+                  <div className={`text-[13px] font-bold font-mono pr-6 flex items-center flex-wrap min-w-0 break-all ${isSelected ? 'text-text-main' : 'text-text-dim'}`}>
                     {renderMarkSymbol(item.mark)}
                     {item.name.toUpperCase()}
                   </div>
@@ -652,11 +674,6 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
         >
           <Upload className="w-3.5 h-3.5 text-accent-main" /> {t('import_file', lang)}
         </button>
-        {currentOnDeleteAll && (
-          <button onClick={() => setConfirmDeleteAllState(true)} className="py-2 px-3 bg-bg-input border border-red-500/40 text-[11px] font-mono font-bold text-red-500 hover:text-white hover:bg-red-500 transition-colors">
-            {t('delete_all', lang)}
-          </button>
-        )}
       </div>
 
       <ConfirmModal
@@ -690,16 +707,6 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
           setConfirmDeleteBulk(false);
         }}
         onCancel={() => setConfirmDeleteBulk(false)}
-        lang={lang}
-      />
-      <ConfirmModal
-        isOpen={confirmDeleteAllState}
-        message={t('confirm_delete_all', lang)}
-        onConfirm={() => {
-          if (currentOnDeleteAll) currentOnDeleteAll();
-          setConfirmDeleteAllState(false);
-        }}
-        onCancel={() => setConfirmDeleteAllState(false)}
         lang={lang}
       />
     </>

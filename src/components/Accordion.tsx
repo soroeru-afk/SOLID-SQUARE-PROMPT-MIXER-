@@ -6,6 +6,8 @@ interface AccordionProps {
   title: string;
   badge?: number;
   defaultOpen?: boolean;
+  isOpen?: boolean;
+  onToggle?: (nextOpen: boolean) => void;
   onAdd?: (e: React.MouseEvent) => void;
   onEdit?: (newName: string) => void;
   onDelete?: () => void;
@@ -24,6 +26,8 @@ export const Accordion: React.FC<AccordionProps> = ({
   title,
   badge,
   defaultOpen = false,
+  isOpen: controlledIsOpen,
+  onToggle,
   onAdd,
   onEdit,
   onDelete,
@@ -37,17 +41,27 @@ export const Accordion: React.FC<AccordionProps> = ({
   isSelectedForDelete = false,
   children,
 }) => {
-  const [isOpen, setIsOpen] = useState(defaultOpen);
+  const [internalOpen, setInternalOpen] = useState(defaultOpen);
+  const isControlled = controlledIsOpen !== undefined;
+  const isOpen = isControlled ? controlledIsOpen : internalOpen;
+  const setOpenState = (next: boolean) => {
+    if (isControlled) {
+      onToggle?.(next);
+    } else {
+      setInternalOpen(next);
+      onToggle?.(next);
+    }
+  };
   const [isEditing, setIsEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(title);
 
   useEffect(() => {
-    if (expandId && expandId > 0) setIsOpen(true);
-  }, [expandId]);
+    if (!isControlled && expandId && expandId > 0) setInternalOpen(true);
+  }, [expandId, isControlled]);
 
   useEffect(() => {
-    if (collapseId && collapseId > 0) setIsOpen(false);
-  }, [collapseId]);
+    if (!isControlled && collapseId && collapseId > 0) setInternalOpen(false);
+  }, [collapseId, isControlled]);
 
   const containerBorderClass = isDropTarget
     ? 'border-2 border-text-main ring-2 ring-text-main/40 bg-bg-surface/40'
@@ -59,7 +73,7 @@ export const Accordion: React.FC<AccordionProps> = ({
     <div className={`bg-bg-panel overflow-hidden transition-colors ${containerBorderClass}`}>
       <div 
         className="w-full flex items-center justify-between p-2 hover:bg-bg-input transition-colors border-b border-border-main group cursor-pointer"
-        onClick={() => !isEditing && setIsOpen(!isOpen)}
+        onClick={() => !isEditing && setOpenState(!isOpen)}
       >
         {isEditing ? (
           <div className="flex items-center gap-2 flex-1 mr-2" onClick={e => e.stopPropagation()}>
@@ -134,7 +148,7 @@ export const Accordion: React.FC<AccordionProps> = ({
             )}
             {!selectionCheckbox && onAdd && (
               <div 
-                onClick={(e) => { e.stopPropagation(); setIsOpen(true); onAdd(e); }}
+                onClick={(e) => { e.stopPropagation(); setOpenState(true); onAdd(e); }}
                 className="opacity-0 group-hover:opacity-100 px-1.5 py-0.5 flex items-center gap-1 hover:text-blue-400 text-text-dim transition-opacity border border-transparent hover:border-blue-500/30 cursor-pointer"
               >
                 <Plus className="w-3 h-3" />

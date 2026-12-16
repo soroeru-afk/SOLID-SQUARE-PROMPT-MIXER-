@@ -1,58 +1,34 @@
-const KV_DB_NAME = 'PromptMixerKV';
-const KV_STORE_NAME = 'kv';
+export const KV_DB_NAME = 'PromptMixerKV';
+export const KV_STORE_NAME = 'kv';
+const KV_DB_VERSION = 1;
+const LOCAL_ONLY_KEY = 'pwa-initial-sized-v1';
 
-const memoryCache = new Map<string, string>();
-let idbAvailable = typeof indexedDB !== 'undefined';
-let cachedDb: IDBDatabase | null = null;
-let dbPromise: Promise<IDBDatabase | null> | null = null;
-let writeQueue: Promise<void> = Promise.resolve();
-
-const CANONICAL_KEYS = [
+const EXACT_APP_KEYS: readonly string[] = [
   'prompt_console_data',
-  'ui_editor_tabs',
-  'ui_active_tab_id',
-  'ui_active_editor',
-  'ui_editor_text',
-  'ui_negative_editor_text',
-  'ui_lang',
-  'ui_theme',
-  'ui_paper_mode',
   'auto_optimize',
-  'ui_active_master_tab',
-  'ui_active_variation_tab',
-  'ui_selected_master_id',
-  'ui_selected_negative_id',
   'sidebar_position',
   'sidebar_width',
-  'ui_is_sidebar_open',
-  'ui_sidebar_tab',
-  'ui_is_data_management_open',
-  'custom_theme_colors_v1',
   'variation_section_order',
   'variation_collapsed_sections',
   'editor_tool_rail_order',
   'editorFontSize',
   'editorLineHeight',
   'editorFontWeight',
+  'custom_theme_colors_v1',
+  'attribute_mixer_categories_v2',
+  'attribute_mixer_custom_presets_v7',
+  'attribute_mixer_combinations_v1',
   'attribute_mixer_selections_v1',
-  'attribute_mixer_categories_updated_at',
-  'attribute_mixer_presets_updated_at',
-  'attribute_mixer_combos_updated_at',
 ];
 
-const FALLBACK_MIGRATIONS: Array<{ canonical: string; sources: string[] }> = [
+const LEGACY_KEY_GROUPS: ReadonlyArray<{ targetKey: string; legacyKeys: readonly string[] }> = [
   {
-    canonical: 'attribute_mixer_categories_v2',
-    sources: [
-      'attribute_mixer_categories_v2',
-      'attribute_mixer_categories_v1',
-      'attribute_mixer_categories',
-    ],
+    targetKey: 'attribute_mixer_categories_v2',
+    legacyKeys: ['attribute_mixer_categories_v1', 'attribute_mixer_categories'],
   },
   {
-    canonical: 'attribute_mixer_custom_presets_v7',
-    sources: [
-      'attribute_mixer_custom_presets_v7',
+    targetKey: 'attribute_mixer_custom_presets_v7',
+    legacyKeys: [
       'attribute_mixer_custom_presets_v6',
       'attribute_mixer_custom_presets_v5',
       'attribute_mixer_custom_presets_v4',
@@ -63,215 +39,368 @@ const FALLBACK_MIGRATIONS: Array<{ canonical: string; sources: string[] }> = [
     ],
   },
   {
-    canonical: 'attribute_mixer_combinations_v1',
-    sources: ['attribute_mixer_combinations_v1', 'attribute_mixer_combinations'],
+    targetKey: 'attribute_mixer_combinations_v1',
+    legacyKeys: ['attribute_mixer_combinations'],
   },
 ];
 
-const LEGACY_CLEANUP_KEYS = [
-  'attribute_mixer_categories_v1',
-  'attribute_mixer_categories',
-  'attribute_mixer_custom_presets_v6',
-  'attribute_mixer_custom_presets_v5',
-  'attribute_mixer_custom_presets_v4',
-  'attribute_mixer_custom_presets_v3',
-  'attribute_mixer_custom_presets_v2',
-  'attribute_mixer_custom_presets_v1',
-  'attribute_mixer_custom_presets',
-  'attribute_mixer_combinations',
-];
+type PendingOp =
+  | { type: 'set'; value: string }
+  | { type: 'remove' };
 
-function tryLocalGet(key: string): string | null {
+const memoryCache = new Map<string, string>();
+const pendingOps = new Map<string, PendingOp>();
+
+let dbInstance: IDBDatabase | null = null;
+let idbAvailable = false;
+let initialized = false;
+let initPromise: Promise<void> | null = null;
+let flushScheduled = false;
+let flushChain: Promise<void> = Promise.resolve();
+
+function safeLocalGet(key: string): string | null {
   try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
     return window.localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function tryLocalSet(key: string, value: string): void {
+function safeLocalSet(key: string, value: string): void {
   try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
     window.localStorage.setItem(key, value);
   } catch {
-    // Ignore QuotaExceededError so the UI never crashes
+    // Prevent QuotaExceededError / SecurityError from propagating
   }
 }
 
-function tryLocalRemove(key: string): void {
+function safeLocalRemove(key: string): void {
   try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
     window.localStorage.removeItem(key);
   } catch {
-    // Ignore storage errors
+    // Ignore storage access errors
   }
 }
 
-function openKvDb(): Promise<IDBDatabase | null> {
-  if (!idbAvailable) return Promise.resolve(null);
-  if (cachedDb) return Promise.resolve(cachedDb);
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+function safeLocalKeys(): string[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const keys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k !== null) keys.push(k);
+    }
+    return keys;
+  } catch {
+    return [];
+  }
+}
+
+function openKVDB(): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
     try {
-      const req = indexedDB.open(KV_DB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(KV_STORE_NAME)) {
-          db.createObjectStore(KV_STORE_NAME);
+      if (typeof indexedDB === 'undefined') {
+        resolve(null);
+        return;
+      }
+      const request = indexedDB.open(KV_DB_NAME, KV_DB_VERSION);
+      request.onupgradeneeded = () => {
+        try {
+          const db = request.result;
+          if (!db.objectStoreNames.contains(KV_STORE_NAME)) {
+            db.createObjectStore(KV_STORE_NAME);
+          }
+        } catch (err) {
+          console.error('Failed to upgrade PromptMixerKV object store:', err);
         }
       };
-      req.onsuccess = () => {
-        cachedDb = req.result;
-        resolve(cachedDb);
+      request.onsuccess = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(KV_STORE_NAME)) {
+          try {
+            db.close();
+          } catch {
+            // ignore
+          }
+          resolve(null);
+          return;
+        }
+        db.onversionchange = () => {
+          try {
+            db.close();
+          } catch {
+            // ignore
+          }
+          if (dbInstance === db) {
+            dbInstance = null;
+          }
+        };
+        resolve(db);
       };
-      req.onerror = () => {
-        idbAvailable = false;
+      request.onerror = () => {
+        console.error('Failed to open PromptMixerKV:', request.error);
         resolve(null);
       };
-    } catch {
-      idbAvailable = false;
+      request.onblocked = () => {
+        console.warn('PromptMixerKV open blocked');
+        resolve(null);
+      };
+    } catch (err) {
+      console.error('IndexedDB open threw synchronously:', err);
       resolve(null);
     }
   });
-  return dbPromise;
 }
 
-function enqueueIdbWrite(op: (store: IDBObjectStore) => void): Promise<boolean> {
-  const run = writeQueue.then(async () => {
-    const db = cachedDb ?? (await openKvDb());
-    if (!db) return false;
-    return new Promise<boolean>((resolve) => {
-      try {
-        const tx = db.transaction(KV_STORE_NAME, 'readwrite');
-        op(tx.objectStore(KV_STORE_NAME));
-        tx.oncomplete = () => resolve(true);
-        tx.onerror = () => resolve(false);
-        tx.onabort = () => resolve(false);
-      } catch {
-        resolve(false);
-      }
-    });
-  });
-  writeQueue = run.then(() => undefined);
-  return run;
-}
-
-/** Hydrates in-memory cache from IndexedDB and migrates existing localStorage data safely. */
-export async function initPromptMixerStorage(): Promise<void> {
-  const db = await openKvDb();
-  if (!db) return;
-
-  await new Promise<void>((resolve) => {
+function readAllFromIDB(db: IDBDatabase): Promise<Array<[string, string]>> {
+  return new Promise((resolve) => {
     try {
       const tx = db.transaction(KV_STORE_NAME, 'readonly');
       const store = tx.objectStore(KV_STORE_NAME);
-      const req = store.openCursor();
-      req.onsuccess = () => {
-        const cursor = req.result;
+      const entries: Array<[string, string]> = [];
+      const cursorReq = store.openCursor();
+
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
         if (cursor) {
-          if (typeof cursor.key === 'string' && typeof cursor.value === 'string') {
-            memoryCache.set(cursor.key, cursor.value);
+          const k = String(cursor.key);
+          const v = typeof cursor.value === 'string' ? cursor.value : JSON.stringify(cursor.value);
+          if (v !== undefined) {
+            entries.push([k, v]);
           }
           cursor.continue();
         }
       };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
-    } catch {
-      resolve();
+
+      tx.oncomplete = () => resolve(entries);
+      tx.onerror = () => {
+        console.error('PromptMixerKV readAll transaction error:', tx.error);
+        resolve(entries);
+      };
+      tx.onabort = () => {
+        console.warn('PromptMixerKV readAll transaction aborted');
+        resolve(entries);
+      };
+    } catch (err) {
+      console.error('PromptMixerKV readAll error:', err);
+      resolve([]);
     }
   });
+}
 
-  const toPersist: Array<[string, string]> = [];
-  const toRemoveFromLocal: string[] = [];
+function applyBatchToIDB(
+  db: IDBDatabase,
+  ops: Array<[string, PendingOp]>
+): Promise<boolean> {
+  if (ops.length === 0) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(KV_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(KV_STORE_NAME);
 
-  for (const key of CANONICAL_KEYS) {
-    const localVal = tryLocalGet(key);
-    if (localVal !== null) {
-      if (!memoryCache.has(key)) {
-        memoryCache.set(key, localVal);
-        toPersist.push([key, localVal]);
-      }
-      toRemoveFromLocal.push(key);
-    }
-  }
-
-  for (const { canonical, sources } of FALLBACK_MIGRATIONS) {
-    if (!memoryCache.has(canonical)) {
-      for (const src of sources) {
-        const localVal = tryLocalGet(src);
-        if (localVal !== null) {
-          memoryCache.set(canonical, localVal);
-          toPersist.push([canonical, localVal]);
-          break;
+      for (const [key, op] of ops) {
+        if (op.type === 'set') {
+          store.put(op.value, key);
+        } else {
+          store.delete(key);
         }
       }
-    }
-    for (const src of sources) {
-      if (tryLocalGet(src) !== null) {
-        toRemoveFromLocal.push(src);
-      }
-    }
-  }
 
-  for (const legacyKey of LEGACY_CLEANUP_KEYS) {
-    if (tryLocalGet(legacyKey) !== null) {
-      toRemoveFromLocal.push(legacyKey);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => {
+        console.error('PromptMixerKV write transaction error:', tx.error);
+        resolve(false);
+      };
+      tx.onabort = () => {
+        console.warn('PromptMixerKV write transaction aborted:', tx.error);
+        resolve(false);
+      };
+    } catch (err) {
+      console.error('PromptMixerKV write transaction threw:', err);
+      resolve(false);
     }
-  }
+  });
+}
 
-  if (toPersist.length > 0) {
-    const ok = await enqueueIdbWrite((store) => {
-      for (const [k, v] of toPersist) {
-        store.put(v, k);
+async function getActiveDB(): Promise<IDBDatabase | null> {
+  if (dbInstance) return dbInstance;
+  if (!idbAvailable) return null;
+  dbInstance = await openKVDB();
+  if (!dbInstance) {
+    idbAvailable = false;
+  }
+  return dbInstance;
+}
+
+function scheduleFlush(): void {
+  if (flushScheduled) return;
+  flushScheduled = true;
+  Promise.resolve().then(() => {
+    flushScheduled = false;
+    flushChain = flushChain.then(async () => {
+      if (pendingOps.size === 0) return;
+      const batch = Array.from(pendingOps.entries());
+      pendingOps.clear();
+
+      const db = await getActiveDB();
+      if (!db) {
+        // Fallback to localStorage only if IDB is unavailable (protected by try/catch)
+        for (const [key, op] of batch) {
+          if (op.type === 'set') {
+            safeLocalSet(key, op.value);
+          } else {
+            safeLocalRemove(key);
+          }
+        }
+        return;
       }
+
+      const ok = await applyBatchToIDB(db, batch);
+      if (!ok) {
+        // Re-try once on fresh DB connection if connection closed/errored
+        dbInstance = null;
+        const freshDb = await openKVDB();
+        if (freshDb) {
+          dbInstance = freshDb;
+          await applyBatchToIDB(freshDb, batch);
+        }
+      }
+    }).catch((err) => {
+      console.error('safeStorage flush error:', err);
     });
-    if (ok) {
-      for (const k of new Set(toRemoveFromLocal)) {
-        tryLocalRemove(k);
+  });
+}
+
+export async function initSafeStorage(): Promise<void> {
+  if (initialized) return;
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    try {
+      const db = await openKVDB();
+      dbInstance = db;
+      idbAvailable = db !== null;
+
+      // 1. Hydrate memoryCache synchronously-readable map from PromptMixerKV
+      if (db) {
+        const entries = await readAllFromIDB(db);
+        for (const [k, v] of entries) {
+          memoryCache.set(k, v);
+        }
       }
+
+      // 2. Auto-migrate Prompt Mixer keys & ui_* keys from localStorage
+      const allLocalKeys = safeLocalKeys();
+      const keysToMigrate = new Set<string>(EXACT_APP_KEYS);
+      for (const k of allLocalKeys) {
+        if (k.startsWith('ui_') && k !== LOCAL_ONLY_KEY) {
+          keysToMigrate.add(k);
+        }
+      }
+
+      const stagedOps: Array<[string, PendingOp]> = [];
+      const localKeysToDelete: string[] = [];
+
+      for (const key of keysToMigrate) {
+        if (key === LOCAL_ONLY_KEY) continue;
+        const localVal = safeLocalGet(key);
+        if (localVal !== null) {
+          if (!memoryCache.has(key)) {
+            memoryCache.set(key, localVal);
+            stagedOps.push([key, { type: 'set', value: localVal }]);
+          }
+          localKeysToDelete.push(key);
+        }
+      }
+
+      // 3. Migrate legacy mixer keys into latest keys and schedule legacy cleanup
+      for (const group of LEGACY_KEY_GROUPS) {
+        let newestLegacyVal: string | null = null;
+        for (const legacyKey of group.legacyKeys) {
+          const val = safeLocalGet(legacyKey);
+          if (val !== null) {
+            if (newestLegacyVal === null) {
+              newestLegacyVal = val;
+            }
+            localKeysToDelete.push(legacyKey);
+          }
+        }
+        if (newestLegacyVal !== null && !memoryCache.has(group.targetKey)) {
+          memoryCache.set(group.targetKey, newestLegacyVal);
+          stagedOps.push([group.targetKey, { type: 'set', value: newestLegacyVal }]);
+        }
+      }
+
+      // 4. Write migrated entries to PromptMixerKV, and ONLY delete from localStorage after commit succeeds
+      if (db) {
+        let migrationCommitted = true;
+        if (stagedOps.length > 0) {
+          migrationCommitted = await applyBatchToIDB(db, stagedOps);
+        }
+        if (migrationCommitted && localKeysToDelete.length > 0) {
+          for (const k of localKeysToDelete) {
+            if (k !== LOCAL_ONLY_KEY) {
+              safeLocalRemove(k);
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.error('safeStorage initialization error:', err);
+    } finally {
+      initialized = true;
     }
-  } else if (toRemoveFromLocal.length > 0) {
-    for (const k of new Set(toRemoveFromLocal)) {
-      tryLocalRemove(k);
-    }
-  }
+  })();
+
+  return initPromise;
 }
 
 export const safeStorage = {
   getItem(key: string): string | null {
+    if (key === LOCAL_ONLY_KEY) {
+      return safeLocalGet(key);
+    }
     if (memoryCache.has(key)) {
       return memoryCache.get(key) ?? null;
     }
-    const localVal = tryLocalGet(key);
-    if (localVal !== null) {
-      memoryCache.set(key, localVal);
+    if (!idbAvailable) {
+      const localVal = safeLocalGet(key);
+      if (localVal !== null) {
+        memoryCache.set(key, localVal);
+      }
+      return localVal;
     }
-    return localVal;
+    return null;
   },
 
   setItem(key: string, value: string): void {
     const strVal = String(value);
+    if (key === LOCAL_ONLY_KEY) {
+      safeLocalSet(key, strVal);
+      return;
+    }
     memoryCache.set(key, strVal);
     if (idbAvailable) {
-      void enqueueIdbWrite((store) => {
-        store.put(strVal, key);
-      }).then((ok) => {
-        if (!ok) {
-          tryLocalSet(key, strVal);
-        }
-      });
+      pendingOps.set(key, { type: 'set', value: strVal });
+      scheduleFlush();
     } else {
-      tryLocalSet(key, strVal);
+      safeLocalSet(key, strVal);
     }
   },
 
   removeItem(key: string): void {
-    memoryCache.delete(key);
-    tryLocalRemove(key);
-    if (idbAvailable) {
-      void enqueueIdbWrite((store) => {
-        store.delete(key);
-      });
+    if (key === LOCAL_ONLY_KEY) {
+      safeLocalRemove(key);
+      return;
     }
+    memoryCache.delete(key);
+    if (idbAvailable) {
+      pendingOps.set(key, { type: 'remove' });
+      scheduleFlush();
+    }
+    safeLocalRemove(key);
   },
 };

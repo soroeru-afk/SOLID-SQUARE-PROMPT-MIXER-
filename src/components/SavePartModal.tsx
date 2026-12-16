@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { Language, t } from '../i18n';
 import { getSectionDisplayName } from '../utils/categoryUtils';
+import { WorkspaceMode } from '../types';
 
 interface SavePartModalProps {
   isOpen: boolean;
@@ -16,9 +17,10 @@ interface SavePartModalProps {
   onCancel: () => void;
   lang: Language;
   customSectionNames?: Record<number, string>;
+  workspaceMode?: WorkspaceMode;
 }
 
-export const SavePartModal: React.FC<SavePartModalProps> = ({ isOpen, content, defaultName, items, categories, selectedId, selectedName, onConfirm, onCancel, lang, customSectionNames }) => {
+export const SavePartModal: React.FC<SavePartModalProps> = ({ isOpen, content, defaultName, items, categories, selectedId, selectedName, onConfirm, onCancel, lang, customSectionNames, workspaceMode = 'character' as WorkspaceMode }) => {
   const [name, setName] = useState('');
   const [selectedCat, setSelectedCat] = useState<string>('');
 
@@ -70,7 +72,7 @@ export const SavePartModal: React.FC<SavePartModalProps> = ({ isOpen, content, d
               >
                 {categories.map(([cat, sec]) => (
                   <option key={`${sec}:${cat}`} value={`${sec}:${cat}`}>
-                    {t(cat as any, lang) || cat} ({getSectionDisplayName(sec, customSectionNames, lang)})
+                    {t(cat as any, lang) || cat} ({getSectionDisplayName(sec, customSectionNames, lang, workspaceMode)})
                   </option>
                 ))}
               </select>

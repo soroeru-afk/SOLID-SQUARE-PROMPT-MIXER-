@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { VariationPart } from '../types';
+import { VariationPart, WorkspaceMode } from '../types';
 import { Language, t } from '../i18n';
 import { getSectionDisplayName } from '../utils/categoryUtils';
 import { X, Search, CheckSquare, Square, PlusCircle, CheckCircle2, AlertCircle, Layers } from 'lucide-react';
@@ -25,6 +25,7 @@ interface PartComparisonImportModalProps {
   incomingParts: VariationPart[];
   incomingCustomCategories?: { name: string; section: 1 | 2 | 3 | 4 | 5 }[];
   customSectionNames?: Record<number, string>;
+  workspaceMode?: WorkspaceMode;
   onApply: (params: {
     toAdd: VariationPart[];
     toUpdate: { id: string; updates: Partial<VariationPart> }[];
@@ -40,6 +41,7 @@ export const PartComparisonImportModal: React.FC<PartComparisonImportModalProps>
   incomingParts,
   incomingCustomCategories = [],
   customSectionNames,
+  workspaceMode = 'character' as WorkspaceMode,
   onApply,
   lang,
 }) => {
@@ -141,7 +143,7 @@ export const PartComparisonImportModal: React.FC<PartComparisonImportModalProps>
         const matchName = item.incoming.name.toLowerCase().includes(query);
         const matchCategory = item.incoming.category.toLowerCase().includes(query);
         const matchContent = item.incoming.content.toLowerCase().includes(query);
-        const secName = getSectionDisplayName(item.incoming.section, customSectionNames, lang).toLowerCase();
+        const secName = getSectionDisplayName(item.incoming.section, customSectionNames, lang, workspaceMode).toLowerCase();
         const matchSec = secName.includes(query);
 
         const matchExisting = item.existing && (
@@ -347,7 +349,7 @@ export const PartComparisonImportModal: React.FC<PartComparisonImportModalProps>
               {lang === 'en' ? 'ALL SECTIONS' : '全セクション'} ({stats.total})
             </button>
             {[1, 2, 3, 4, 5].map(sec => {
-              const secName = getSectionDisplayName(sec, customSectionNames, lang);
+              const secName = getSectionDisplayName(sec, customSectionNames, lang, workspaceMode);
               const count = stats.sectionCounts[sec] || 0;
               return (
                 <button
@@ -480,7 +482,7 @@ export const PartComparisonImportModal: React.FC<PartComparisonImportModalProps>
                 const isConflict = item.status === 'conflict';
                 const isNew = item.status === 'new';
                 const isIdentical = item.status === 'identical';
-                const secName = getSectionDisplayName(item.incoming.section, customSectionNames, lang);
+                const secName = getSectionDisplayName(item.incoming.section, customSectionNames, lang, workspaceMode);
 
                 return (
                   <div

@@ -71,6 +71,8 @@ export function detectExternalToolImport(parsed: any, filename?: string, lang: L
   }
 
   const hasPromptMixerKeys = Boolean(
+    root.workspaces ||
+    root.workspaceMode ||
     root.parts ||
     root.variationParts ||
     root.partList ||
