@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { MasterPrompt, WorkspaceMode } from '../types';
 import { ConfirmModal } from './ConfirmModal';
 import { AddModal } from './AddModal';
@@ -45,12 +45,19 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
   const [confirmQuickDeleteId, setConfirmQuickDeleteId] = useState<string | null>(null);
   const [confirmAdd, setConfirmAdd] = useState(false);
   const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(new Set());
+  const [lastBulkSelectedId, setLastBulkSelectedId] = useState<string | null>(null);
   const [confirmDeleteBulk, setConfirmDeleteBulk] = useState(false);
   const [isDragOverFiles, setIsDragOverFiles] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    setBulkSelectedIds(new Set());
+    setLastBulkSelectedId(null);
+  }, [workspaceMode]);
+
   const currentList = masters;
   const currentSelectedId = selectedId;
+  const displayedList = currentList.filter(item => viewMode === 'list' || item.id === currentSelectedId);
   const currentOnSelect = onSelect;
   const currentOnAdd = onAdd;
   const currentOnUpdate = onUpdate;
@@ -193,12 +200,33 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
 
   const handleToggleBulk = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setBulkSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    const currentIdx = displayedList.findIndex(item => item.id === id);
+    const anchorIdx = lastBulkSelectedId ? displayedList.findIndex(item => item.id === lastBulkSelectedId) : -1;
+
+    if (e.shiftKey && anchorIdx !== -1 && currentIdx !== -1) {
+      const start = Math.min(anchorIdx, currentIdx);
+      const end = Math.max(anchorIdx, currentIdx);
+      const shouldSelect = !bulkSelectedIds.has(id);
+      setBulkSelectedIds(prev => {
+        const next = new Set(prev);
+        for (let i = start; i <= end; i++) {
+          const targetItem = displayedList[i];
+          if (targetItem) {
+            if (shouldSelect) next.add(targetItem.id);
+            else next.delete(targetItem.id);
+          }
+        }
+        return next;
+      });
+    } else {
+      setBulkSelectedIds(prev => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    }
+    setLastBulkSelectedId(id);
   };
 
   const handleDragStart = (e: React.DragEvent, index: number) => {
@@ -366,6 +394,7 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
                   onClick={() => {
                     bulkSelectedIds.forEach(idVal => currentOnUpdate(idVal, { mark: id }));
                     setBulkSelectedIds(new Set());
+                    setLastBulkSelectedId(null);
                   }}
                   className="w-5 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-text-main transition-colors"
                   style={{ color: 'var(--toolbar-icon-color)' }}
@@ -378,6 +407,7 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
                 onClick={() => {
                   bulkSelectedIds.forEach(idVal => currentOnUpdate(idVal, { mark: undefined }));
                   setBulkSelectedIds(new Set());
+                  setLastBulkSelectedId(null);
                 }}
                 className="w-5 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-red-400 transition-colors"
                 style={{ color: 'var(--toolbar-icon-color)' }}
@@ -410,6 +440,7 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
                 onClick={() => {
                   onMoveBulkToOtherMode(Array.from(bulkSelectedIds));
                   setBulkSelectedIds(new Set());
+                  setLastBulkSelectedId(null);
                 }}
                 className="flex items-center gap-1 px-2 py-1 bg-bg-input hover:bg-bg-panel border border-border-main text-[10px] font-mono text-text-main font-bold transition-colors whitespace-nowrap"
                 title={lang === 'en' ? `Move selected memos to ${otherModeLabel}` : `選択メモを「${otherModeLabel}」へ移動`}
@@ -423,7 +454,7 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
               <Trash2 className="w-3 h-3" /> DELETE
             </button>
             
-            <button onClick={() => setBulkSelectedIds(new Set())} className="px-2 py-1 bg-bg-input hover:bg-border-main border border-border-hover text-[10px] font-mono text-text-dim hover:text-text-main transition-colors whitespace-nowrap">
+            <button onClick={() => { setBulkSelectedIds(new Set()); setLastBulkSelectedId(null); }} className="px-2 py-1 bg-bg-input hover:bg-border-main border border-border-hover text-[10px] font-mono text-text-dim hover:text-text-main transition-colors whitespace-nowrap">
               {t('clear_selection', lang)}
             </button>
           </div>
@@ -445,7 +476,7 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
           </div>
         )}
 
-        {currentList.filter(item => viewMode === 'list' || item.id === currentSelectedId).map((item, index) => {
+        {displayedList.map((item, index) => {
           const isSelected = currentSelectedId === item.id;
           const isNegative = false;
           
@@ -545,8 +576,9 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
                     <input 
                       type="checkbox"
                       checked={bulkSelectedIds.has(item.id)}
-                      onChange={(e) => handleToggleBulk(item.id, e as any)}
-                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => {}}
+                      onClick={(e) => handleToggleBulk(item.id, e)}
+                      title={lang === 'en' ? 'Click to select (Shift+Click for range)' : 'クリックで選択（Shift+クリックで範囲選択）'}
                       className="mt-0.5 cursor-pointer accent-gray-600 shrink-0"
                     />
                   )}

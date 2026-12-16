@@ -50,6 +50,7 @@ export const PartComparisonImportModal: React.FC<PartComparisonImportModalProps>
   const [filterTab, setFilterTab] = useState<'all' | 'conflict' | 'new' | 'identical'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [defaultConflictResolution, setDefaultConflictResolution] = useState<PartConflictResolution>('overwrite');
+  const [lastClickedId, setLastClickedId] = useState<string | null>(null);
 
   // Build comparison items when opened or incoming/existing parts change
   useEffect(() => {
@@ -102,6 +103,7 @@ export const PartComparisonImportModal: React.FC<PartComparisonImportModalProps>
     });
 
     setItems(comparisonList);
+    setLastClickedId(null);
     setSearchQuery('');
     setFilterTab('all');
     setFilterSection('all');
@@ -181,8 +183,21 @@ export const PartComparisonImportModal: React.FC<PartComparisonImportModalProps>
     }));
   };
 
-  const handleToggleItem = (id: string) => {
-    setItems(prev => prev.map(i => i.id === id ? { ...i, selected: !i.selected } : i));
+  const handleToggleItem = (id: string, e?: React.MouseEvent) => {
+    const currentIdx = filteredItems.findIndex(i => i.id === id);
+    const anchorIdx = lastClickedId ? filteredItems.findIndex(i => i.id === lastClickedId) : -1;
+
+    if (e?.shiftKey && anchorIdx !== -1 && currentIdx !== -1) {
+      const start = Math.min(anchorIdx, currentIdx);
+      const end = Math.max(anchorIdx, currentIdx);
+      const targetItem = filteredItems[currentIdx];
+      const shouldSelect = targetItem ? !targetItem.selected : true;
+      const rangeIds = new Set(filteredItems.slice(start, end + 1).map(i => i.id));
+      setItems(prev => prev.map(i => rangeIds.has(i.id) ? { ...i, selected: shouldSelect } : i));
+    } else {
+      setItems(prev => prev.map(i => i.id === id ? { ...i, selected: !i.selected } : i));
+    }
+    setLastClickedId(id);
   };
 
   const handleSetResolution = (id: string, resolution: PartConflictResolution) => {
@@ -502,8 +517,9 @@ export const PartComparisonImportModal: React.FC<PartComparisonImportModalProps>
                       <div className="flex items-center gap-2.5 flex-1 min-w-[240px]">
                         <button
                           type="button"
-                          onClick={() => handleToggleItem(item.id)}
-                          className="text-[#201D1A] hover:text-[#D95430] transition-colors shrink-0"
+                          onClick={(e) => handleToggleItem(item.id, e)}
+                          title={lang === 'en' ? 'Click to select (Shift+Click for range)' : 'クリックで選択（Shift+クリックで範囲選択）'}
+                          className="text-[#201D1A] hover:text-[#D95430] transition-colors shrink-0 cursor-pointer select-none"
                         >
                           {item.selected ? (
                             <CheckSquare className="w-4 h-4 text-[#D95430]" />

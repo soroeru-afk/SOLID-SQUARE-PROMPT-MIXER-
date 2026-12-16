@@ -75,6 +75,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   const [dragOverSectionForCat, setDragOverSectionForCat] = useState<number | null>(null);
   const [draggedSection, setDraggedSection] = useState<number | null>(null);
   const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(new Set());
+  const [lastBulkSelectedPartId, setLastBulkSelectedPartId] = useState<string | null>(null);
   const [isCatSelectDeleteMode, setIsCatSelectDeleteMode] = useState(false);
   const [selectedDeleteCategories, setSelectedDeleteCategories] = useState<Set<string>>(new Set());
   const [lastSelectedDeleteCatIdx, setLastSelectedDeleteCatIdx] = useState<number | null>(null);
@@ -120,6 +121,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
 
   useEffect(() => {
     setBulkSelectedIds(new Set());
+    setLastBulkSelectedPartId(null);
     setSelectedDeleteCategories(new Set());
     setIsCatSelectDeleteMode(false);
     setEditingId(null);
@@ -141,6 +143,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
         onCopyBulkToMaster(itemsToCopy);
       }
       setBulkSelectedIds(new Set());
+      setLastBulkSelectedPartId(null);
       e.target.value = ''; // reset
       return;
     }
@@ -151,6 +154,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
         onMovePartsToOtherMode(Array.from(bulkSelectedIds), targetSec);
       }
       setBulkSelectedIds(new Set());
+      setLastBulkSelectedPartId(null);
       e.target.value = '';
       return;
     }
@@ -163,6 +167,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
       onUpdate(id, { category, section: section as 1|2|3|4|5 });
     });
     setBulkSelectedIds(new Set());
+    setLastBulkSelectedPartId(null);
     e.target.value = ''; // reset
   };
 
@@ -173,17 +178,39 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
   const confirmBulkDeleteExecute = () => {
     bulkSelectedIds.forEach(id => onDelete(id));
     setBulkSelectedIds(new Set());
+    setLastBulkSelectedPartId(null);
     setConfirmBulkDelete(false);
   };
 
   const handleToggleBulkSelect = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setBulkSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    const currentIdx = orderedVisiblePartIds.indexOf(id);
+    const anchorIdx = lastBulkSelectedPartId ? orderedVisiblePartIds.indexOf(lastBulkSelectedPartId) : -1;
+
+    if (e.shiftKey && anchorIdx !== -1 && currentIdx !== -1) {
+      const start = Math.min(anchorIdx, currentIdx);
+      const end = Math.max(anchorIdx, currentIdx);
+      const shouldSelect = !bulkSelectedIds.has(id);
+      setBulkSelectedIds(prev => {
+        const next = new Set(prev);
+        for (let i = start; i <= end; i++) {
+          const targetId = orderedVisiblePartIds[i];
+          if (targetId) {
+            if (shouldSelect) next.add(targetId);
+            else next.delete(targetId);
+          }
+        }
+        return next;
+      });
+    } else {
+      setBulkSelectedIds(prev => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    }
+    setLastBulkSelectedPartId(id);
   };
 
 
@@ -572,6 +599,24 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
     return keys;
   }, [groupedParts, sectionOrder]);
 
+  const orderedVisiblePartIds = useMemo(() => {
+    const ids: string[] = [];
+    const hasSearch = Boolean(searchQuery.trim());
+    sectionOrder.forEach(secNum => {
+      if (!hasSearch && collapsedSections[secNum]) return;
+      const sec = groupedParts[secNum as keyof typeof groupedParts];
+      if (!sec) return;
+      (Object.entries(sec.categories) as [string, VariationPart[]][]).forEach(([cat, catParts]) => {
+        const catKey = `${secNum}:::${cat}`;
+        if (!hasSearch && !openCategories[catKey]) return;
+        catParts.forEach(part => {
+          ids.push(part.id);
+        });
+      });
+    });
+    return ids;
+  }, [groupedParts, sectionOrder, searchQuery, collapsedSections, openCategories]);
+
   const startEdit = (part: VariationPart, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -684,7 +729,10 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
             <Trash2 className="w-3 h-3" /> DELETE
           </button>
           <button 
-            onClick={() => setBulkSelectedIds(new Set())} 
+            onClick={() => {
+              setBulkSelectedIds(new Set());
+              setLastBulkSelectedPartId(null);
+            }} 
             disabled={bulkSelectedIds.size === 0}
             className="px-2 py-1 bg-bg-input hover:bg-border-main border border-border-hover text-[10px] font-mono text-text-dim transition-colors whitespace-nowrap disabled:opacity-50"
           >
@@ -1168,6 +1216,7 @@ export const VariationColumn: React.FC<VariationColumnProps> = ({
                                   checked={bulkSelectedIds.has(part.id)}
                                   onChange={() => {}}
                                   onClick={(e) => handleToggleBulkSelect(part.id, e)}
+                                  title={lang === 'en' ? 'Click to select (Shift+Click for range)' : 'クリックで選択（Shift+クリックで範囲選択）'}
                                   className="w-3.5 h-3.5 flex-shrink-0 cursor-pointer accent-gray-600"
                                 />
                                 <div className="flex-1 min-w-0 flex flex-col justify-center">

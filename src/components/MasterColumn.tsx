@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { MasterPrompt, WorkspaceMode } from '../types';
 import { ConfirmModal } from './ConfirmModal';
 import { AddModal } from './AddModal';
@@ -98,10 +98,17 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
   const [confirmQuickDeleteId, setConfirmQuickDeleteId] = useState<string | null>(null);
   const [confirmAdd, setConfirmAdd] = useState(false);
   const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(new Set());
+  const [lastBulkSelectedId, setLastBulkSelectedId] = useState<string | null>(null);
   const [confirmDeleteBulk, setConfirmDeleteBulk] = useState(false);
+
+  useEffect(() => {
+    setBulkSelectedIds(new Set());
+    setLastBulkSelectedId(null);
+  }, [activeTab, workspaceMode]);
 
   const currentList = activeTab === 'master' ? masters : negatives;
   const currentSelectedId = activeTab === 'master' ? selectedId : selectedNegativeId;
+  const displayedList = currentList.filter(item => viewMode === 'list' || item.id === currentSelectedId);
   const currentOnSelect = activeTab === 'master' ? onSelect : onSelectNegative;
   const currentOnAdd = activeTab === 'master' ? onAdd : onAddNegative;
   const currentOnUpdate = activeTab === 'master' ? onUpdate : onUpdateNegative;
@@ -113,12 +120,33 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
 
   const handleToggleBulk = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setBulkSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    const currentIdx = displayedList.findIndex(item => item.id === id);
+    const anchorIdx = lastBulkSelectedId ? displayedList.findIndex(item => item.id === lastBulkSelectedId) : -1;
+
+    if (e.shiftKey && anchorIdx !== -1 && currentIdx !== -1) {
+      const start = Math.min(anchorIdx, currentIdx);
+      const end = Math.max(anchorIdx, currentIdx);
+      const shouldSelect = !bulkSelectedIds.has(id);
+      setBulkSelectedIds(prev => {
+        const next = new Set(prev);
+        for (let i = start; i <= end; i++) {
+          const targetItem = displayedList[i];
+          if (targetItem) {
+            if (shouldSelect) next.add(targetItem.id);
+            else next.delete(targetItem.id);
+          }
+        }
+        return next;
+      });
+    } else {
+      setBulkSelectedIds(prev => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    }
+    setLastBulkSelectedId(id);
   };
 
   const handleDragStart = (e: React.DragEvent, index: number) => {
@@ -301,6 +329,7 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
                         if (bulkSelectedIds.size === 0) return;
                         bulkSelectedIds.forEach(idVal => currentOnUpdate(idVal, { mark: id }));
                         setBulkSelectedIds(new Set());
+                        setLastBulkSelectedId(null);
                       }}
                       className="w-5 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-text-main transition-colors"
                       style={{ color: 'var(--toolbar-icon-color)' }}
@@ -314,6 +343,7 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
                       if (bulkSelectedIds.size === 0) return;
                       bulkSelectedIds.forEach(idVal => currentOnUpdate(idVal, { mark: undefined }));
                       setBulkSelectedIds(new Set());
+                      setLastBulkSelectedId(null);
                     }}
                     className="w-5 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-red-400 transition-colors"
                     style={{ color: 'var(--toolbar-icon-color)' }}
@@ -391,6 +421,7 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
                       }
                     }
                     setBulkSelectedIds(new Set());
+                    setLastBulkSelectedId(null);
                     e.target.value = '';
                   }}
                   value=""
@@ -416,6 +447,7 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
                     if (bulkSelectedIds.size === 0) return;
                     onMoveBulkToOtherMode(Array.from(bulkSelectedIds), activeTab);
                     setBulkSelectedIds(new Set());
+                    setLastBulkSelectedId(null);
                   }}
                   className="flex items-center gap-1 px-2 py-1 bg-bg-input hover:bg-bg-panel border border-border-main text-[10px] font-mono text-text-main font-bold transition-colors whitespace-nowrap disabled:opacity-50"
                   title={lang === 'en' ? `Move selected to ${otherModeLabel}` : `選択項目を「${otherModeLabel}」へ移動`}
@@ -429,13 +461,13 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
                 <Trash2 className="w-3 h-3" /> DELETE
               </button>
               
-              <button onClick={() => setBulkSelectedIds(new Set())} disabled={bulkSelectedIds.size === 0} className="px-2 py-1 bg-bg-input hover:bg-border-main border border-border-hover text-[10px] font-mono text-text-dim hover:text-text-main transition-colors whitespace-nowrap disabled:opacity-50">
+              <button onClick={() => { setBulkSelectedIds(new Set()); setLastBulkSelectedId(null); }} disabled={bulkSelectedIds.size === 0} className="px-2 py-1 bg-bg-input hover:bg-border-main border border-border-hover text-[10px] font-mono text-text-dim hover:text-text-main transition-colors whitespace-nowrap disabled:opacity-50">
                 {t('clear_selection', lang)}
               </button>
             </div>
       </div>
       <div className="flex-1 overflow-y-scroll sidebar-scrollbar p-2 space-y-2 bg-bg-panel relative">
-        {currentList.filter(item => viewMode === 'list' || item.id === currentSelectedId).map((item, index) => {
+        {displayedList.map((item, index) => {
           const isSelected = currentSelectedId === item.id;
           const isNegative = activeTab === 'negative';
           
@@ -545,8 +577,9 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
                     <input 
                       type="checkbox"
                       checked={bulkSelectedIds.has(item.id)}
-                      onChange={(e) => handleToggleBulk(item.id, e as any)}
-                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => {}}
+                      onClick={(e) => handleToggleBulk(item.id, e)}
+                      title={lang === 'en' ? 'Click to select (Shift+Click for range)' : 'クリックで選択（Shift+クリックで範囲選択）'}
                       className="mt-0.5 cursor-pointer accent-gray-600 shrink-0"
                     />
                   )}

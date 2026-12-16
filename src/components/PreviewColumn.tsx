@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Trash2, ChevronDown, Save, PlusSquare, Undo2, Redo2, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, ArrowDown, ArrowUp, Copy, Plus, X, List, ArrowRightLeft, Search, CheckSquare, Square, GripVertical } from 'lucide-react';
+import { Trash2, ChevronDown, Save, PlusSquare, Undo2, Redo2, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, ArrowDown, ArrowUp, Copy, Plus, X, List, ArrowRightLeft, Search, CheckSquare, Square, GripVertical, User, Box } from 'lucide-react';
 import { Language, t } from '../i18n';
 import { SavePartModal } from './SavePartModal';
 import { SaveMasterModal } from './SaveMasterModal';
@@ -2084,9 +2084,9 @@ const handleResizeStart = (e: React.MouseEvent) => {
   return (
     <>
       
-      {/* Top Header: Title, Auto Optimize, Char count */}
+      {/* Top Header: Title, Auto Optimize, Mode Indicator, Char count */}
       <div className="p-2 border-b border-border-main flex items-center justify-between bg-bg-panel shrink-0 gap-2">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 flex-wrap min-w-0">
           <span className="text-[10px] font-mono text-text-main font-bold uppercase tracking-widest hidden lg:inline">{t('output_synthesis', lang)}</span>
           <button 
             onClick={onToggleAutoOptimize}
@@ -2096,6 +2096,33 @@ const handleResizeStart = (e: React.MouseEvent) => {
           >
             {autoOptimize ? t('auto_optimize_on', lang) : t('auto_optimize_off', lang)}
           </button>
+          <span
+            className={`px-2 py-1 text-[10px] font-mono font-bold border flex items-center gap-1.5 shrink-0 select-none ${
+              workspaceMode === 'object_space'
+                ? (theme === 'mono'
+                    ? 'bg-black text-white border-black'
+                    : (theme === 'peper' || (theme as string) === 'paper')
+                    ? 'bg-[#73634F] text-white border-[#73634F]'
+                    : 'bg-text-main text-bg-base border-text-main')
+                : 'bg-bg-input text-text-main border-border-main'
+            }`}
+            title={
+              workspaceMode === 'character'
+                ? (lang === 'en' ? 'Active Workspace: Character Mode' : '現在選択中のモード: 人物モード')
+                : (lang === 'en' ? 'Active Workspace: Object & Space Mode' : '現在選択中のモード: 物体と空間モード')
+            }
+          >
+            {workspaceMode === 'character' ? (
+              <User className="w-3 h-3 shrink-0" />
+            ) : (
+              <Box className="w-3 h-3 shrink-0" />
+            )}
+            <span>
+              {workspaceMode === 'character'
+                ? (lang === 'en' ? 'CHARACTER MODE' : '人物モード')
+                : (lang === 'en' ? 'OBJECT & SPACE MODE' : '物体と空間モード')}
+            </span>
+          </span>
         </div>
         <div className="text-[10px] font-mono text-text-dim shrink-0">
           <span className="font-bold hidden sm:inline">CHAR:</span> {charCount} / {MAX_CHARS}
