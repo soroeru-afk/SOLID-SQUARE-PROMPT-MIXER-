@@ -20,7 +20,7 @@ import { getFileHandle, setFileHandle, clearFileHandle } from './idb';
 import { calculateCursorPos } from './utils/cursorUtils';
 import { applyThemeColors, ThemeName, THEME_DEFAULT_COLORS } from './utils/themeColors';
 import { getOrderedCategories } from './utils/categoryUtils';
-import { detectExternalToolImport, isExternalToolFilename } from './utils/importGuard';
+import { detectBackupSourceMode, detectExternalToolImport, isExternalToolFilename } from './utils/importGuard';
 import { safeStorage } from './utils/safeStorage';
 
 const THEME_CYCLE: ThemeName[] = ['mono', 'light', 'navy', 'dark', 'black', 'peper', 'red'];
@@ -107,19 +107,65 @@ const normalizeLoadedTabs = (raw: any, mode: WorkspaceMode): EditorTab[] => {
   }];
 };
 
+const cloneAppData = (src: AppData): AppData => ({
+  masters: (src.masters || []).map(m => ({ ...m })),
+  negatives: (src.negatives || []).map(n => ({ ...n })),
+  memos: (src.memos || []).map(m => ({ ...m })),
+  parts: (src.parts || []).map(p => ({ ...p })),
+  customCategories: (src.customCategories || []).map(c => ({ ...c })),
+  customSectionNames: src.customSectionNames ? { ...src.customSectionNames } : {},
+});
+
+const isObjectSpacePollutedWithCharacter = (appData: AppData): boolean => {
+  const parts = appData.parts || [];
+  const hasOsMarkers = parts.some(
+    p =>
+      (typeof p.id === 'string' && p.id.startsWith('os_')) ||
+      [
+        'カメラ・画角',
+        '構図・余白',
+        'オブジェクト種別',
+        '配置・設置状態',
+        '空間・インテリア',
+        '風景・屋外空間',
+        'マテリアル・質感',
+        'ライティング・空気感',
+        '除外・ネガティブ指定',
+      ].includes(p.category)
+  );
+  if (hasOsMarkers) return false;
+  const sec1Name = appData.customSectionNames?.[1];
+  const hasCharSectionName = sec1Name === 'キャラクター' || sec1Name === 'CHARACTER';
+  const hasCharCategories = parts.some(p =>
+    ['身体のパーツ', '身体エフェクト', '身体の特徴', 'Composition', 'Pose', 'Costume'].includes(p.category)
+  );
+  return hasCharSectionName || hasCharCategories;
+};
+
 const loadWorkspaceAppData = (mode: WorkspaceMode): AppData => {
   const saved = safeStorage.getItem(STORAGE_KEYS[mode]);
   if (saved) {
     try {
       const parsed = JSON.parse(saved) as AppData;
       if (parsed && Array.isArray(parsed.parts) && Array.isArray(parsed.masters)) {
+        if (mode === 'object_space' && safeStorage.getItem('object_space_sanitized_v1') !== 'true') {
+          safeStorage.setItem('object_space_sanitized_v1', 'true');
+          if (isObjectSpacePollutedWithCharacter(parsed)) {
+            safeStorage.setItem(SECTION_ORDER_STORAGE_KEYS.object_space, JSON.stringify([1, 2, 3, 4, 5]));
+            safeStorage.setItem('object_space_auto_reset_notice', 'true');
+            return cloneAppData(initialObjectSpaceData);
+          }
+        }
         return parsed;
       }
     } catch (e) {
       console.error(`Failed to parse saved data for ${mode}`, e);
     }
   }
-  return mode === 'character' ? initialData : initialObjectSpaceData;
+  if (mode === 'object_space' && safeStorage.getItem('object_space_sanitized_v1') !== 'true') {
+    safeStorage.setItem('object_space_sanitized_v1', 'true');
+  }
+  return cloneAppData(mode === 'character' ? initialData : initialObjectSpaceData);
 };
 
 const loadSectionOrderForMode = (mode: WorkspaceMode): number[] => {
@@ -275,6 +321,17 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setToastMessage({ msg, id: Date.now() });
   }, []);
+
+  useEffect(() => {
+    if (safeStorage.getItem('object_space_auto_reset_notice') === 'true') {
+      safeStorage.removeItem('object_space_auto_reset_notice');
+      showToast(
+        lang === 'en'
+          ? 'Object & Space mode contained Character data and was restored to its initial state.'
+          : '「物体と空間」モードに人物データが混入していたため、初期状態へ自動復元しました'
+      );
+    }
+  }, [lang, showToast]);
 
   const [isColorSettingsOpen, setIsColorSettingsOpen] = useState(false);
 
@@ -632,6 +689,7 @@ export default function App() {
     return safeStorage.getItem('ui_is_data_management_open') === 'true';
   });
   const [confirmDeleteScope, setConfirmDeleteScope] = useState<'parts' | 'masters' | 'negatives' | 'memos' | null>(null);
+  const [confirmResetMode, setConfirmResetMode] = useState<WorkspaceMode | null>(null);
 
   useEffect(() => {
     safeStorage.setItem('sidebar_position', sidebarPosition);
@@ -676,6 +734,7 @@ export default function App() {
   const [pendingOverallImport, setPendingOverallImport] = useState<{
     parsed: any;
     filename?: string;
+    targetMode?: WorkspaceMode;
     summary: OverallImportSummary;
   } | null>(null);
   const [importErrorMessage, setImportErrorMessage] = useState<string | null>(null);
@@ -1847,7 +1906,7 @@ export default function App() {
     return { masters, negatives, memos, parts, customCategories, customSectionNames, hasData };
   };
 
-  const applyOverallImport = useCallback((parsed: any, filename?: string, options?: { includeTabs?: boolean }) => {
+  const applyOverallImport = useCallback((parsed: any, filename?: string, options?: { includeTabs?: boolean; targetMode?: WorkspaceMode }) => {
     try {
       const detectedExternal = detectExternalToolImport(parsed, filename, lang);
       if (detectedExternal) {
@@ -1860,9 +1919,10 @@ export default function App() {
       }
 
       const root = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
+      const sourceMode = detectBackupSourceMode(parsed, filename);
 
-      // Dual-workspace overall backup format
-      if (root.workspaces && (root.workspaces.character || root.workspaces.object_space)) {
+      // Dual-workspace overall backup format (only apply to both modes when no single targetMode was requested)
+      if (!options?.targetMode && root.workspaces && (root.workspaces.character || root.workspaces.object_space)) {
         const charNorm = normalizeAppDataBlock(root.workspaces.character);
         const objNorm = normalizeAppDataBlock(root.workspaces.object_space);
 
@@ -1936,13 +1996,50 @@ export default function App() {
         return true;
       }
 
-      // Single-mode or legacy backup -> apply into currently active workspaceMode
-      const norm = normalizeAppDataBlock(root);
-      const mixerPresets = root.attributeMixerPresets || root.mixerPresets || root.presets;
-      const mixerCombos = root.mixerCombinations || root.attributeMixerCombos || root.mixerCombos || root.combos || root.combinations;
-      const mixerCategories = root.attributeMixerCategories || root.mixerCategories;
-      const tabsData = root.uiEditorTabs || root.tabs;
-      const incomingSectionOrder = root.variationSectionOrder || root.sectionOrder;
+      // Single-mode, legacy, or mode-scoped import from dual backup -> NEVER cross-contaminate modes
+      const resolvedTarget: WorkspaceMode =
+        options?.targetMode || (sourceMode === 'object_space' ? 'object_space' : 'character');
+
+      if (resolvedTarget === 'object_space' && (sourceMode === 'character' || sourceMode === 'legacy_character')) {
+        setImportErrorMessage(
+          lang === 'en'
+            ? 'Blocked import: Character/legacy backup data cannot be imported into Object & Space mode.'
+            : '人物モード用（または旧形式）のバックアップデータは、「物体と空間」モードへインポートできません。'
+        );
+        return false;
+      }
+      if (resolvedTarget === 'character' && sourceMode === 'object_space') {
+        setImportErrorMessage(
+          lang === 'en'
+            ? 'Blocked import: Object & Space backup data cannot be imported into Character mode.'
+            : '「物体と空間」モード用のバックアップデータは、「人物」モードへインポートできません。'
+        );
+        return false;
+      }
+
+      const targetRoot =
+        root.workspaces && (root.workspaces.character || root.workspaces.object_space)
+          ? root.workspaces[resolvedTarget]
+          : root;
+
+      const norm = normalizeAppDataBlock(targetRoot);
+      const mixerPresets = targetRoot?.attributeMixerPresets || targetRoot?.mixerPresets || targetRoot?.presets;
+      const mixerCombos =
+        (root.workspaces ? root.mixerCombinationsByMode?.[resolvedTarget] : undefined) ||
+        targetRoot?.mixerCombinations ||
+        targetRoot?.attributeMixerCombos ||
+        targetRoot?.mixerCombos ||
+        targetRoot?.combos ||
+        targetRoot?.combinations;
+      const mixerCategories = targetRoot?.attributeMixerCategories || targetRoot?.mixerCategories;
+      const tabsData =
+        (root.workspaces ? root.editorTabsByMode?.[resolvedTarget] : undefined) ||
+        targetRoot?.uiEditorTabs ||
+        targetRoot?.tabs;
+      const incomingSectionOrder =
+        (root.workspaces ? root.sectionOrderByMode?.[resolvedTarget] : undefined) ||
+        targetRoot?.variationSectionOrder ||
+        targetRoot?.sectionOrder;
 
       const hasAnyData =
         norm.hasData ||
@@ -1953,70 +2050,77 @@ export default function App() {
         return false;
       }
 
-      setData(prev => ({
+      setWorkspaces(prev => ({
         ...prev,
-        masters: norm.masters !== null ? norm.masters : prev.masters,
-        negatives: norm.negatives !== null ? norm.negatives : (prev.negatives || []),
-        memos: norm.memos !== null ? norm.memos : (prev.memos || []),
-        parts: norm.parts !== null ? norm.parts : prev.parts,
-        customCategories: norm.customCategories !== null ? norm.customCategories : (prev.customCategories || []),
-        customSectionNames: norm.customSectionNames !== null ? norm.customSectionNames : (prev.customSectionNames || {})
+        [resolvedTarget]: {
+          ...prev[resolvedTarget],
+          masters: norm.masters !== null ? norm.masters : prev[resolvedTarget].masters,
+          negatives: norm.negatives !== null ? norm.negatives : (prev[resolvedTarget].negatives || []),
+          memos: norm.memos !== null ? norm.memos : (prev[resolvedTarget].memos || []),
+          parts: norm.parts !== null ? norm.parts : prev[resolvedTarget].parts,
+          customCategories: norm.customCategories !== null ? norm.customCategories : (prev[resolvedTarget].customCategories || []),
+          customSectionNames: norm.customSectionNames !== null ? norm.customSectionNames : (prev[resolvedTarget].customSectionNames || {}),
+        },
       }));
 
-      // Preserve legacy mixer storage keys if importing an older backup so user can convert via banner
-      if (mixerCategories) {
-        const catData = typeof mixerCategories === 'string' ? mixerCategories : JSON.stringify(mixerCategories);
-        safeStorage.setItem('attribute_mixer_categories_v2', catData);
-      }
-      if (mixerPresets) {
-        const presetData = typeof mixerPresets === 'string' ? mixerPresets : JSON.stringify(mixerPresets);
-        safeStorage.setItem('attribute_mixer_custom_presets_v7', presetData);
+      // Legacy mixer storage keys belong strictly to Character mode
+      if (resolvedTarget === 'character') {
+        if (mixerCategories) {
+          const catData = typeof mixerCategories === 'string' ? mixerCategories : JSON.stringify(mixerCategories);
+          safeStorage.setItem('attribute_mixer_categories_v2', catData);
+        }
+        if (mixerPresets) {
+          const presetData = typeof mixerPresets === 'string' ? mixerPresets : JSON.stringify(mixerPresets);
+          safeStorage.setItem('attribute_mixer_custom_presets_v7', presetData);
+        }
       }
 
-      // Unified mixer combinations
-      if (Array.isArray(root.mixerCombinations)) {
-        handleUpdateMixerCombinations(root.mixerCombinations);
-      } else if (mixerCombos) {
+      if (Array.isArray(mixerCombos) && mixerCombos.some((c: any) => c && c.selections)) {
+        setMixerCombinationsByMode(prev => ({ ...prev, [resolvedTarget]: mixerCombos }));
+      } else if (resolvedTarget === 'character' && mixerCombos) {
         const comboData = typeof mixerCombos === 'string' ? mixerCombos : JSON.stringify(mixerCombos);
         safeStorage.setItem('attribute_mixer_combinations_v1', comboData);
       }
 
       if (Array.isArray(incomingSectionOrder) && incomingSectionOrder.length > 0) {
-        handleChangeSectionOrder(incomingSectionOrder.map(Number));
+        setSectionOrderByMode(prev => ({ ...prev, [resolvedTarget]: incomingSectionOrder.map(Number) }));
       }
 
       if (options?.includeTabs && tabsData && Array.isArray(tabsData) && tabsData.length > 0) {
-        const normalizedTabs = normalizeLoadedTabs(tabsData, workspaceMode);
-        setTabs(normalizedTabs);
-        setActiveTabId(normalizedTabs[0].id);
+        const normalizedTabs = normalizeLoadedTabs(tabsData, resolvedTarget);
+        setTabsByMode(prev => ({ ...prev, [resolvedTarget]: normalizedTabs }));
+        setActiveTabIdByMode(prev => ({ ...prev, [resolvedTarget]: normalizedTabs[0].id }));
       }
 
       if (norm.masters && norm.masters.length > 0) {
-        setSelectedMasterId(norm.masters[0].id);
+        setSelectedMasterIdByMode(prev => ({ ...prev, [resolvedTarget]: norm.masters![0].id }));
       }
       if (norm.negatives && norm.negatives.length > 0) {
-        setSelectedNegativeId(norm.negatives[0].id);
+        setSelectedNegativeIdByMode(prev => ({ ...prev, [resolvedTarget]: norm.negatives![0].id }));
       }
       if (norm.memos && norm.memos.length > 0) {
-        setSelectedMemoId(norm.memos[0].id);
+        setSelectedMemoIdByMode(prev => ({ ...prev, [resolvedTarget]: norm.memos![0].id }));
       }
 
-      window.dispatchEvent(new Event('attributeMixerDataImported'));
+      if (resolvedTarget === 'character') {
+        window.dispatchEvent(new Event('attributeMixerDataImported'));
+      }
 
+      const targetLabel = resolvedTarget === 'object_space' ? t('workspace_object_space', lang) : t('workspace_character', lang);
       const msg = filename
-        ? `Resumed from ${filename}`
-        : (lang === 'en' ? 'Import completed!' : 'インポートが完了しました！');
+        ? `Resumed ${targetLabel} from ${filename}`
+        : (lang === 'en' ? `Imported into ${targetLabel}!` : `「${targetLabel}」へのインポートが完了しました！`);
       setSaveSuccessMessage(msg);
-      setTimeout(() => setSaveSuccessMessage(null), 3000);
+      setTimeout(() => setSaveSuccessMessage(null), 3500);
       return true;
     } catch (err) {
       console.error('Failed to import overall data', err);
       alert(lang === 'en' ? 'Failed to parse overall JSON file.' : 'JSONファイルの解析に失敗しました。');
       return false;
     }
-  }, [lang, workspaceMode, tabsByMode, setData, setTabs, setActiveTabId, setSelectedMasterId, setSelectedNegativeId, setSelectedMemoId, handleUpdateMixerCombinations, handleChangeSectionOrder]);
+  }, [lang, tabsByMode]);
 
-  const prepareOverallImport = useCallback((parsed: any, filename?: string) => {
+  const prepareOverallImport = useCallback((parsed: any, filename?: string, requestedTarget: 'auto' | WorkspaceMode = 'auto') => {
     try {
       const detectedExternal = detectExternalToolImport(parsed, filename, lang);
       if (detectedExternal) {
@@ -2029,39 +2133,99 @@ export default function App() {
       }
 
       const root = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
+      const detectedSource = detectBackupSourceMode(parsed, filename);
 
+      // Strict cross-mode import guard when a mode-specific button was used
+      if (requestedTarget === 'character' && detectedSource === 'object_space') {
+        setImportErrorMessage(
+          lang === 'en'
+            ? 'Blocked import: This file is for "Object & Space" mode and cannot be imported into "Character" mode.'
+            : '選択されたファイルは「物体と空間」モード用のデータのため、「人物」モードへの誤インポートを防ぐため中止しました。「物体と空間」用のインポートをご利用ください。'
+        );
+        return;
+      }
+      if (requestedTarget === 'object_space' && (detectedSource === 'character' || detectedSource === 'legacy_character')) {
+        setImportErrorMessage(
+          lang === 'en'
+            ? 'Blocked import: This file is for "Character" mode (or legacy backup) and cannot be imported into "Object & Space" mode.'
+            : '選択されたファイルは「人物」モード用（または旧形式）のデータのため、「物体と空間」モードへはインポートできません。「人物」用のインポートをご利用ください。'
+        );
+        return;
+      }
+
+      // Dual-workspace JSON
       if (root.workspaces && (root.workspaces.character || root.workspaces.object_space)) {
-        const countBlock = (block: any, tabsList: any): WorkspaceSummaryCounts => ({
-          mastersCount: Array.isArray(block?.masters) ? block.masters.length : 0,
-          negativesCount: Array.isArray(block?.negatives) ? block.negatives.length : 0,
-          memosCount: Array.isArray(block?.memos) ? block.memos.length : 0,
-          partsCount: Array.isArray(block?.parts) ? block.parts.length : 0,
-          tabsCount: Array.isArray(tabsList) ? tabsList.length : 0,
-        });
-        const charSum = countBlock(root.workspaces.character, root.editorTabsByMode?.character);
-        const objSum = countBlock(root.workspaces.object_space, root.editorTabsByMode?.object_space);
-        const totalTabs = charSum.tabsCount + objSum.tabsCount;
+        if (requestedTarget === 'auto') {
+          const countBlock = (block: any, tabsList: any): WorkspaceSummaryCounts => ({
+            mastersCount: Array.isArray(block?.masters) ? block.masters.length : 0,
+            negativesCount: Array.isArray(block?.negatives) ? block.negatives.length : 0,
+            memosCount: Array.isArray(block?.memos) ? block.memos.length : 0,
+            partsCount: Array.isArray(block?.parts) ? block.parts.length : 0,
+            tabsCount: Array.isArray(tabsList) ? tabsList.length : 0,
+          });
+          const charSum = countBlock(root.workspaces.character, root.editorTabsByMode?.character);
+          const objSum = countBlock(root.workspaces.object_space, root.editorTabsByMode?.object_space);
+          const totalTabs = charSum.tabsCount + objSum.tabsCount;
 
+          setPendingOverallImport({
+            parsed,
+            filename,
+            targetMode: undefined,
+            summary: {
+              filename,
+              exportDate: typeof parsed.exportDate === 'string' ? parsed.exportDate : undefined,
+              isDualWorkspace: true,
+              activeMode: workspaceMode,
+              mastersCount: charSum.mastersCount + objSum.mastersCount,
+              negativesCount: charSum.negativesCount + objSum.negativesCount,
+              memosCount: charSum.memosCount + objSum.memosCount,
+              partsCount: charSum.partsCount + objSum.partsCount,
+              hasMixer: Boolean(root.mixerCombinationsByMode),
+              tabsCount: totalTabs,
+              characterSummary: charSum,
+              objectSpaceSummary: objSum,
+            },
+          });
+          return;
+        }
+
+        // Single-mode extraction from a dual-workspace backup
+        const scopedBlock = root.workspaces[requestedTarget];
+        if (!scopedBlock) {
+          showToast(lang === 'en' ? 'No data found for the selected mode in this backup.' : 'このバックアップ内に該当モードのデータが見つかりませんでした。');
+          return;
+        }
+        const scopedTabs = root.editorTabsByMode?.[requestedTarget];
+        const scopedMixer = root.mixerCombinationsByMode?.[requestedTarget];
         setPendingOverallImport({
           parsed,
           filename,
+          targetMode: requestedTarget,
           summary: {
             filename,
             exportDate: typeof parsed.exportDate === 'string' ? parsed.exportDate : undefined,
-            isDualWorkspace: true,
+            isDualWorkspace: false,
+            sourceMode: requestedTarget,
+            targetMode: requestedTarget,
             activeMode: workspaceMode,
-            mastersCount: charSum.mastersCount + objSum.mastersCount,
-            negativesCount: charSum.negativesCount + objSum.negativesCount,
-            memosCount: charSum.memosCount + objSum.memosCount,
-            partsCount: charSum.partsCount + objSum.partsCount,
-            hasMixer: Boolean(root.mixerCombinationsByMode),
-            tabsCount: totalTabs,
-            characterSummary: charSum,
-            objectSpaceSummary: objSum,
+            mastersCount: Array.isArray(scopedBlock.masters) ? scopedBlock.masters.length : 0,
+            negativesCount: Array.isArray(scopedBlock.negatives) ? scopedBlock.negatives.length : 0,
+            memosCount: Array.isArray(scopedBlock.memos) ? scopedBlock.memos.length : 0,
+            partsCount: Array.isArray(scopedBlock.parts) ? scopedBlock.parts.length : 0,
+            hasMixer: Array.isArray(scopedMixer) && scopedMixer.length > 0,
+            tabsCount: Array.isArray(scopedTabs) ? scopedTabs.length : 0,
           },
         });
         return;
       }
+
+      // Single-mode or legacy backup: ALWAYS route legacy_character / character strictly to 'character'
+      const resolvedTarget: WorkspaceMode =
+        requestedTarget !== 'auto'
+          ? requestedTarget
+          : detectedSource === 'object_space'
+            ? 'object_space'
+            : 'character';
 
       const rawMasters = root.masters || root.masterPrompts || root.master || root.prompts || root.positivePrompts;
       const rawNegatives = root.negatives || root.negativePrompts || root.negative || root.neg;
@@ -2103,19 +2267,19 @@ export default function App() {
         return;
       }
 
-      const sourceMode: WorkspaceMode | undefined =
-        root.workspaceMode === 'object_space' || root.workspaceMode === 'character'
-          ? root.workspaceMode
-          : undefined;
+      const sourceMode: WorkspaceMode = detectedSource === 'object_space' ? 'object_space' : 'character';
 
       setPendingOverallImport({
         parsed,
         filename,
+        targetMode: resolvedTarget,
         summary: {
           filename,
           exportDate: typeof parsed.exportDate === 'string' ? parsed.exportDate : undefined,
           isDualWorkspace: false,
+          isLegacy: detectedSource === 'legacy_character',
           sourceMode,
+          targetMode: resolvedTarget,
           activeMode: workspaceMode,
           mastersCount,
           negativesCount,
@@ -2242,26 +2406,46 @@ export default function App() {
     );
   };
 
-  const handleExportCurrentMode = async () => {
+  const handleExportForMode = async (targetMode: WorkspaceMode) => {
     const { formattedDate, dateStr } = getFormattedTimestamps();
-    const modeTag = getModeFileTag(workspaceMode);
-    const cleanedData = sanitizeAppDataForExport(data);
+    const modeTag = getModeFileTag(targetMode);
+    const targetData = workspaces[targetMode];
+    const cleanedData = sanitizeAppDataForExport(targetData);
     const exportData = {
-      title: `Solid Square Prompt Mixer (${workspaceMode})`,
+      title: `Solid Square Prompt Mixer (${targetMode})`,
       exportDate: formattedDate,
-      workspaceMode,
+      workspaceMode: targetMode,
       ...cleanedData,
-      mixerCombinations,
-      uiEditorTabs: tabs,
-      variationSectionOrder: sectionOrder,
+      mixerCombinations: mixerCombinationsByMode[targetMode],
+      uiEditorTabs: tabsByMode[targetMode],
+      variationSectionOrder: sectionOrderByMode[targetMode],
     };
     await saveExportFile(
       `PM-${modeTag}-全体_${dateStr}.json`,
       JSON.stringify(exportData, null, 2),
-      `prompt_mixer_export_${workspaceMode}`,
-      lang === 'en' ? 'Current mode exported!' : `${modeTag} エクスポート完了！`
+      `prompt_mixer_export_${targetMode}`,
+      lang === 'en'
+        ? `${targetMode === 'character' ? 'Character' : 'Object & Space'} exported!`
+        : `${modeTag} エクスポート完了！`
     );
   };
+
+  const handleResetWorkspaceToDefault = useCallback((targetMode: WorkspaceMode) => {
+    const freshData = cloneAppData(targetMode === 'character' ? initialData : initialObjectSpaceData);
+    setWorkspaces(prev => ({ ...prev, [targetMode]: freshData }));
+    setSectionOrderByMode(prev => ({ ...prev, [targetMode]: [1, 2, 3, 4, 5] }));
+    setMixerCombinationsByMode(prev => ({ ...prev, [targetMode]: [] }));
+    setSelectedMasterIdByMode(prev => ({ ...prev, [targetMode]: null }));
+    setSelectedNegativeIdByMode(prev => ({ ...prev, [targetMode]: null }));
+    setSelectedMemoIdByMode(prev => ({ ...prev, [targetMode]: null }));
+    setActivePartIdByMode(prev => ({ ...prev, [targetMode]: null }));
+    const modeLabel = targetMode === 'character' ? t('workspace_character', lang) : t('workspace_object_space', lang);
+    showToast(
+      lang === 'en'
+        ? `Reset "${modeLabel}" to default settings.`
+        : `「${modeLabel}」を初期設定に戻しました`
+    );
+  }, [lang, showToast]);
 
   const handleExportParts = async () => {
     const { formattedDate, dateStr } = getFormattedTimestamps();
@@ -2350,7 +2534,28 @@ export default function App() {
           return;
         }
 
-        const root = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
+        const sourceMode = detectBackupSourceMode(parsed, file.name);
+        if (workspaceMode === 'object_space' && (sourceMode === 'character' || sourceMode === 'legacy_character')) {
+          setImportErrorMessage(
+            lang === 'en'
+              ? `Blocked import: "${file.name}" is Character mode (or legacy) data and cannot be imported into Object & Space mode.`
+              : `「${file.name}」は人物モード用（または旧形式）のデータのため、「物体と空間」モードへはインポートできません。誤混入防止のため中止しました。`
+          );
+          return;
+        }
+        if (workspaceMode === 'character' && sourceMode === 'object_space') {
+          setImportErrorMessage(
+            lang === 'en'
+              ? `Blocked import: "${file.name}" is Object & Space mode data and cannot be imported into Character mode.`
+              : `「${file.name}」は「物体と空間」モード用のデータのため、「人物」モードへはインポートできません。誤混入防止のため中止しました。`
+          );
+          return;
+        }
+
+        const rawRoot = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
+        const root = rawRoot.workspaces && (rawRoot.workspaces.character || rawRoot.workspaces.object_space)
+          ? (rawRoot.workspaces[workspaceMode] || {})
+          : rawRoot;
 
         let rawItems: any[] = [];
         if (targetType === 'master') {
@@ -2451,7 +2656,7 @@ export default function App() {
     setTimeout(() => setSaveSuccessMessage(null), 3500);
   };
 
-  const handleImportOverall = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportOverall = (e: React.ChangeEvent<HTMLInputElement>, requestedTarget: 'auto' | WorkspaceMode = 'auto') => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -2459,7 +2664,7 @@ export default function App() {
     reader.onload = (event) => {
       try {
         const parsed = JSON.parse(event.target?.result as string);
-        prepareOverallImport(parsed, file.name);
+        prepareOverallImport(parsed, file.name, requestedTarget);
       } catch (err) {
         showToast(lang === 'en' ? 'Failed to parse JSON file.' : 'JSONファイルの解析に失敗しました。');
       }
@@ -2483,7 +2688,27 @@ export default function App() {
           return;
         }
 
-        const root = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
+        const sourceMode = detectBackupSourceMode(parsed, file.name);
+        if (workspaceMode === 'object_space' && (sourceMode === 'character' || sourceMode === 'legacy_character')) {
+          setImportErrorMessage(
+            lang === 'en'
+              ? `Blocked import: "${file.name}" is Character mode (or legacy) data and cannot be imported into Object & Space mode.`
+              : `「${file.name}」は人物モード用（または旧形式）のデータのため、「物体と空間」モードへはインポートできません。誤混入防止のため中止しました。`
+          );
+          return;
+        }
+        if (workspaceMode === 'character' && sourceMode === 'object_space') {
+          setImportErrorMessage(
+            lang === 'en'
+              ? `Blocked import: "${file.name}" is Object & Space mode data and cannot be imported into Character mode.`
+              : `「${file.name}」は「物体と空間」モード用のデータのため、「人物」モードへはインポートできません。誤混入防止のため中止しました。`
+          );
+          return;
+        }
+
+        const rawRoot = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
+        const isDual = Boolean(rawRoot.workspaces && (rawRoot.workspaces.character || rawRoot.workspaces.object_space));
+        const root = isDual ? (rawRoot.workspaces[workspaceMode] || {}) : rawRoot;
         const rawParts = root.parts || root.variationParts || root.partList;
         const rawCustomCats =
           root.customCategories ||
@@ -2491,7 +2716,9 @@ export default function App() {
             ? root.categories
             : undefined);
         const mixerPresets = root.attributeMixerPresets || root.mixerPresets || root.presets;
-        const mixerCombos = root.mixerCombinations || root.attributeMixerCombos || root.mixerCombos || root.combos || root.combinations;
+        const mixerCombos = isDual
+          ? rawRoot.mixerCombinationsByMode?.[workspaceMode]
+          : (root.mixerCombinations || root.attributeMixerCombos || root.mixerCombos || root.combos || root.combinations);
         const mixerCategories = root.attributeMixerCategories || root.mixerCategories;
 
         if (!Array.isArray(rawParts) || rawParts.length === 0) {
@@ -3163,7 +3390,7 @@ export default function App() {
               {/* Sidebar Footer: Data Management & Export Directory (Drawer slides upward above fixed bottom bar) */}
               <div className="border-t border-border-main bg-bg-panel shrink-0 flex flex-col">
                 {isDataManagementOpen && (
-                  <div className="p-3 border-b border-border-main flex flex-col gap-2.5 bg-bg-panel max-h-[360px] overflow-y-auto sidebar-scrollbar animate-in fade-in slide-in-from-bottom-2 duration-150">
+                  <div className="p-3 border-b border-border-main flex flex-col gap-2.5 bg-bg-panel max-h-[440px] overflow-y-auto sidebar-scrollbar animate-in fade-in slide-in-from-bottom-2 duration-150">
                     <div className="bg-bg-input border border-border-main p-2 flex flex-col">
                       <div className="flex justify-between items-center mb-1.5">
                         <span className="text-[10px] font-mono text-text-main font-bold tracking-widest">{t('drive_destination', lang)}</span>
@@ -3185,36 +3412,73 @@ export default function App() {
                       </button>
                     </div>
 
-                    <div className="flex flex-col gap-1.5">
-                      <div className="text-[10px] font-mono text-text-dim text-center uppercase tracking-wider">
-                        {lang === 'en'
-                          ? `Current Mode (${workspaceMode === 'character' ? t('workspace_character', lang) : t('workspace_object_space', lang)})`
-                          : `選択中のモードのみ (${workspaceMode === 'character' ? t('workspace_character', lang) : t('workspace_object_space', lang)})`}
-                      </div>
-                      <div className="flex gap-2">
-                        <label className="flex-1 flex items-center justify-center px-2 py-1.5 text-[10px] font-mono font-bold border transition-colors cursor-pointer bg-bg-input hover:bg-bg-surface text-text-main border-border-main">
-                          {lang === 'en' ? 'Import (Mode)' : 'インポート (現モード)'}
-                          <input type="file" accept=".json" className="hidden" onChange={handleImportOverall} />
+                    {/* Side-by-side Mode Dedicated Import / Export / Reset (Left: Character, Right: Object & Space) */}
+                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-border-main">
+                      {/* Left Column: Character Mode */}
+                      <div className="border border-border-main bg-bg-base/50 p-2 flex flex-col gap-1.5 min-w-0">
+                        <div className="flex items-center justify-center gap-1 text-[10px] font-mono text-text-main font-bold uppercase tracking-wider pb-1 border-b border-border-main">
+                          <User className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{lang === 'en' ? 'Character' : '人物データ専用'}</span>
+                        </div>
+                        <label className="w-full flex items-center justify-center px-2 py-1.5 text-[10px] font-mono font-bold border transition-colors cursor-pointer bg-bg-input hover:bg-bg-surface text-text-main border-border-main">
+                          {lang === 'en' ? 'Import' : 'インポート'}
+                          <input type="file" accept=".json" className="hidden" onChange={(e) => handleImportOverall(e, 'character')} />
                         </label>
                         <button
-                          onClick={handleExportCurrentMode}
-                          className="flex-1 flex items-center justify-center px-2 py-1.5 text-[10px] font-mono font-bold border transition-colors cursor-pointer bg-bg-input hover:bg-bg-surface text-text-main border-border-main"
+                          type="button"
+                          onClick={() => handleExportForMode('character')}
+                          className="w-full flex items-center justify-center px-2 py-1.5 text-[10px] font-mono font-bold border transition-colors cursor-pointer bg-bg-input hover:bg-bg-surface text-text-main border-border-main"
                         >
-                          {lang === 'en' ? 'Export (Mode)' : 'エクスポート (現モード)'}
+                          {lang === 'en' ? 'Export' : 'エクスポート'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetMode('character')}
+                          className="w-full px-2 py-1 text-[10px] font-mono border border-border-main bg-bg-panel hover:bg-bg-surface text-text-dim hover:text-text-main transition-colors cursor-pointer truncate"
+                        >
+                          {lang === 'en' ? 'Reset Default' : '初期設定に戻す'}
+                        </button>
+                      </div>
+
+                      {/* Right Column: Object & Space Mode */}
+                      <div className="border border-border-main bg-bg-base/50 p-2 flex flex-col gap-1.5 min-w-0">
+                        <div className="flex items-center justify-center gap-1 text-[10px] font-mono text-text-main font-bold uppercase tracking-wider pb-1 border-b border-border-main">
+                          <Box className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{lang === 'en' ? 'Object & Space' : '物体と空間専用'}</span>
+                        </div>
+                        <label className="w-full flex items-center justify-center px-2 py-1.5 text-[10px] font-mono font-bold border transition-colors cursor-pointer bg-bg-input hover:bg-bg-surface text-text-main border-border-main">
+                          {lang === 'en' ? 'Import' : 'インポート'}
+                          <input type="file" accept=".json" className="hidden" onChange={(e) => handleImportOverall(e, 'object_space')} />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => handleExportForMode('object_space')}
+                          className="w-full flex items-center justify-center px-2 py-1.5 text-[10px] font-mono font-bold border transition-colors cursor-pointer bg-bg-input hover:bg-bg-surface text-text-main border-border-main"
+                        >
+                          {lang === 'en' ? 'Export' : 'エクスポート'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetMode('object_space')}
+                          className="w-full px-2 py-1 text-[10px] font-mono border border-border-main bg-bg-panel hover:bg-bg-surface text-text-dim hover:text-text-main transition-colors cursor-pointer truncate"
+                        >
+                          {lang === 'en' ? 'Reset Default' : '初期設定に戻す'}
                         </button>
                       </div>
                     </div>
 
-                    <div className="flex flex-col gap-1.5 pt-1 border-t border-border-main">
-                      <div className="text-[10px] font-mono text-text-dim text-center uppercase tracking-wider">
+                    {/* All Data (Both Modes) */}
+                    <div className="flex flex-col gap-1.5 pt-1.5 border-t border-border-main">
+                      <div className="text-[10px] font-mono text-text-dim text-center uppercase tracking-wider font-bold">
                         {lang === 'en' ? 'All Data (Both Modes)' : '全体 (人物 ＋ 物体と空間 全て)'}
                       </div>
-                      <div className="flex gap-2">
+                      <div className="flex gap-1.5">
                         <label className="flex-1 flex items-center justify-center px-2 py-1.5 text-[10px] font-mono font-bold border transition-colors cursor-pointer bg-bg-input hover:bg-bg-surface text-text-main border-border-main">
-                          {lang === 'en' ? 'Import (All)' : 'インポート (全体上書き)'}
-                          <input type="file" accept=".json" className="hidden" onChange={handleImportOverall} />
+                          {lang === 'en' ? 'Import (All)' : 'インポート (全体)'}
+                          <input type="file" accept=".json" className="hidden" onChange={(e) => handleImportOverall(e, 'auto')} />
                         </label>
                         <button 
+                          type="button"
                           onClick={handleExportOverall} 
                           className="flex-1 flex items-center justify-center px-2 py-1.5 text-[10px] font-mono font-bold border transition-colors cursor-pointer bg-text-main text-bg-base border-text-main hover:opacity-80"
                         >
@@ -3554,7 +3818,10 @@ export default function App() {
         summary={pendingOverallImport?.summary || null}
         onConfirm={(includeTabs) => {
           if (pendingOverallImport) {
-            applyOverallImport(pendingOverallImport.parsed, pendingOverallImport.filename, { includeTabs });
+            applyOverallImport(pendingOverallImport.parsed, pendingOverallImport.filename, {
+              includeTabs,
+              targetMode: pendingOverallImport.targetMode,
+            });
           }
           setPendingOverallImport(null);
         }}
@@ -3606,6 +3873,25 @@ export default function App() {
           setConfirmDeleteScope(null);
         }}
         onCancel={() => setConfirmDeleteScope(null)}
+        lang={lang}
+      />
+
+      <ConfirmModal
+        isOpen={confirmResetMode !== null}
+        message={(() => {
+          if (!confirmResetMode) return '';
+          const modeLabel = confirmResetMode === 'character' ? t('workspace_character', lang) : t('workspace_object_space', lang);
+          return lang === 'en'
+            ? `Reset "${modeLabel}" (Parts, Masters, Negatives, Memos, Categories, Section Names) to initial default settings? Your editor tabs and the other workspace mode will not be changed.`
+            : `「${modeLabel}」のデータ（パーツ・マスター・ネガティブ・メモ・カテゴリー・セクション名）を初期設定に戻しますか？（エディターのタブ内容や、もう一方のモードのデータは変更されません）`;
+        })()}
+        onConfirm={() => {
+          if (confirmResetMode) {
+            handleResetWorkspaceToDefault(confirmResetMode);
+          }
+          setConfirmResetMode(null);
+        }}
+        onCancel={() => setConfirmResetMode(null)}
         lang={lang}
       />
         

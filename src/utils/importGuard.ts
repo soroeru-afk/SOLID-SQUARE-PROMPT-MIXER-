@@ -141,3 +141,48 @@ export function detectExternalToolImport(parsed: any, filename?: string, lang: L
 
   return null;
 }
+
+export type BackupSourceMode = 'dual' | 'character' | 'object_space' | 'legacy_character';
+
+export function detectBackupSourceMode(parsed: any, filename?: string): BackupSourceMode {
+  if (!parsed || typeof parsed !== 'object') {
+    return 'legacy_character';
+  }
+
+  const root = parsed.data || parsed.prompt_console_data || parsed.state || parsed;
+
+  if (root && typeof root === 'object' && root.workspaces && (root.workspaces.character || root.workspaces.object_space)) {
+    return 'dual';
+  }
+
+  if (root && typeof root === 'object') {
+    if (root.workspaceMode === 'object_space') return 'object_space';
+    if (root.workspaceMode === 'character') return 'character';
+  }
+
+  if (typeof parsed.title === 'string') {
+    if (/object_space|object\s*&\s*space/i.test(parsed.title)) return 'object_space';
+    if (/\(character\)|\(\s*parts\s*-\s*character\s*\)|\(\s*master prompts\s*-\s*character\s*\)|\(\s*negative prompts\s*-\s*character\s*\)|\(\s*memos\s*-\s*character\s*\)/i.test(parsed.title)) {
+      return 'character';
+    }
+  }
+
+  if (filename) {
+    if (filename.includes('[物体と空間]') || /\[objectspace\]/i.test(filename) || /object_space/i.test(filename)) {
+      return 'object_space';
+    }
+    if (filename.includes('[人物]') || /\[character\]/i.test(filename)) {
+      return 'character';
+    }
+  }
+
+  // Fallback content check for un-tagged files containing explicit os_ default IDs
+  const rawParts = root?.parts || root?.variationParts || root?.partList;
+  if (Array.isArray(rawParts) && rawParts.some((p: any) => typeof p?.id === 'string' && p.id.startsWith('os_'))) {
+    return 'object_space';
+  }
+
+  // All legacy backups without workspaces/workspaceMode belong to Character mode
+  return 'legacy_character';
+}
+

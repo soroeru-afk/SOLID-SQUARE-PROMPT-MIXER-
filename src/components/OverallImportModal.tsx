@@ -17,7 +17,9 @@ export interface OverallImportSummary {
   filename?: string;
   exportDate?: string;
   isDualWorkspace?: boolean;
+  isLegacy?: boolean;
   sourceMode?: WorkspaceMode;
+  targetMode?: WorkspaceMode;
   activeMode?: WorkspaceMode;
   mastersCount: number;
   negativesCount: number;
@@ -108,8 +110,8 @@ export const OverallImportModal: React.FC<OverallImportModalProps> = ({
                           ? 'Both Modes (Character + Object & Space)'
                           : '両モード全体（人物 ＋ 物体と空間）'
                         : lang === 'en'
-                          ? `Current Mode (${getModeLabel(summary.activeMode)})`
-                          : `現在のモード（${getModeLabel(summary.activeMode)}）`}
+                          ? `${getModeLabel(summary.targetMode || summary.activeMode)} Only`
+                          : `${getModeLabel(summary.targetMode || summary.activeMode)} のみ`}
                     </span>
                   </div>
                 </div>
@@ -192,9 +194,14 @@ export const OverallImportModal: React.FC<OverallImportModalProps> = ({
                     ? lang === 'en'
                       ? 'Both Character and Object & Space data (Masters, Negatives, Memos, Parts, Mixer Presets) will be overwritten.'
                       : '人物・物体と空間の両モードのデータ（マスター・ネガティブ・メモ・パーツ・組み合わせ設定）が上書き復元されます。'
-                    : lang === 'en'
-                      ? `Data in the current mode (${getModeLabel(summary.activeMode)}) other than editor tabs will be overwritten.`
-                      : `現在選択中のモード（${getModeLabel(summary.activeMode)}）のタブ以外のデータがファイル内容で上書きされます。`}
+                    : (() => {
+                        const resolvedTarget = summary.targetMode || summary.activeMode;
+                        const otherTarget: WorkspaceMode = resolvedTarget === 'object_space' ? 'character' : 'object_space';
+                        if (lang === 'en') {
+                          return `Only "${getModeLabel(resolvedTarget)}" data (except editor tabs) will be overwritten. "${getModeLabel(otherTarget)}" will remain unchanged.${summary.isLegacy ? ' (Legacy backup automatically routed to Character mode.)' : ''}`;
+                        }
+                        return `「${getModeLabel(resolvedTarget)}」のタブ以外のデータが上書き復元されます。「${getModeLabel(otherTarget)}」のデータは一切変更されません。${summary.isLegacy ? '（旧形式のバックアップのため自動で「人物」へ取り込まれます）' : ''}`;
+                      })()}
                 </span>
               </div>
 
