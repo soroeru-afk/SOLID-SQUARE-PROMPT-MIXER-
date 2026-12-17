@@ -69,6 +69,7 @@ export const translations = {
   view_list: { en: 'LIST VIEW', ja: 'リスト表示' },
   view_dropdown: { en: 'DROPDOWN VIEW', ja: 'プルダウン表示' },
   paper_mode: { en: 'PAPER MODE', ja: 'ペーパーモード' },
+  card_paper_mode: { en: 'PAPER', ja: '白枠' },
   size: { en: 'UI SIZE', ja: 'UIサイズ' },
   format_comma: { en: '. to ,', ja: '. → ,' },
   format_lines: { en: 'Format Lines', ja: '改行フォーマット' },

@@ -39,6 +39,8 @@ interface MasterColumnProps {
   customSectionNames?: Record<number, string>;
   onMoveBulkToOtherMode?: (ids: string[], type: 'master' | 'negative') => void;
   theme?: string;
+  cardPaperMode?: boolean;
+  onToggleCardPaperMode?: () => void;
   setActiveTab: (tab: 'master' | 'negative') => void;
   onExport?: () => void;
   onImportFileSelect?: (file: File) => void;
@@ -82,8 +84,11 @@ export const renderMarkSymbol = (mark?: string) => {
 };
 
 export const MasterColumn: React.FC<MasterColumnProps> = ({ 
-  masters, negatives = [], selectedId, selectedNegativeId, onSelect, onSelectNegative, onAdd, onAddNegative, onUpdate, onUpdateNegative, onDuplicate, onDuplicateNegative, onDelete, onDeleteNegative, onDeleteBulk, onDeleteBulkNegative, onDeleteAll, onDeleteAllNegative, onMoveBulk, onMoveBulkNegative, onReorder, onReorderNegative, onCopyToPart, onCopyBulkToPart, onCopyBulkToPartDirect, uniqueCategories, activeTab, workspaceMode = 'character' as WorkspaceMode, customSectionNames, onMoveBulkToOtherMode, setActiveTab, onExport, onImportFileSelect, lang, theme 
+  masters, negatives = [], selectedId, selectedNegativeId, onSelect, onSelectNegative, onAdd, onAddNegative, onUpdate, onUpdateNegative, onDuplicate, onDuplicateNegative, onDelete, onDeleteNegative, onDeleteBulk, onDeleteBulkNegative, onDeleteAll, onDeleteAllNegative, onMoveBulk, onMoveBulkNegative, onReorder, onReorderNegative, onCopyToPart, onCopyBulkToPart, onCopyBulkToPartDirect, uniqueCategories, activeTab, workspaceMode = 'character' as WorkspaceMode, customSectionNames, onMoveBulkToOtherMode, setActiveTab, onExport, onImportFileSelect, lang, theme, cardPaperMode = false, onToggleCardPaperMode 
 }) => {
+  const isLightTheme = theme === 'light' || theme === 'mono' || (theme as string) === 'peper' || (theme as string) === 'paper';
+  const isDarkTheme = theme === 'dark' || theme === 'black' || theme === 'navy' || theme === 'red';
+  const isCardPaperActive = isDarkTheme && cardPaperMode;
   const otherModeLabel = workspaceMode === 'character' ? t('workspace_object_space', lang) : t('workspace_character', lang);
   const [viewMode, setViewMode] = useState<'list' | 'dropdown'>('list');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -237,6 +242,21 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
         <div className="flex items-center gap-2 text-[10px] font-mono w-full min-w-0">
           <div className="flex-1 min-w-0 text-text-dim flex items-center truncate">{t('master_presets', lang)}</div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {isDarkTheme && onToggleCardPaperMode && (
+              <button
+                type="button"
+                onClick={onToggleCardPaperMode}
+                className={`flex items-center gap-1 px-1.5 py-1 border text-[10px] font-mono font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  cardPaperMode
+                    ? 'bg-white text-[#09090b] border-white'
+                    : 'bg-bg-input hover:bg-bg-surface border-border-main text-text-dim hover:text-text-main'
+                }`}
+                title={lang === 'en' ? 'Toggle White Card Mode (Light-style cards)' : '枠内ペーパーモード（白背景・黒文字）切り替え'}
+              >
+                <span className={`w-2.5 h-2.5 border shrink-0 ${cardPaperMode ? 'bg-white border-[#09090b]' : 'bg-white/90 border-border-hover'}`} />
+                <span>{t('card_paper_mode', lang)}</span>
+              </button>
+            )}
             {onImportFileSelect && (
               <label 
                 className="flex items-center gap-1 px-2 py-1 bg-bg-input hover:bg-bg-surface border border-border-main text-text-dim hover:text-text-main text-[10px] font-mono font-bold cursor-pointer transition-colors"
@@ -609,7 +629,20 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
               onDragEnd={handleDragEnd}
               onDragOver={handleDragOver}
               onDrop={(e) => handleDrop(e, index)}
-              className={`block p-3 group cursor-pointer transition-colors relative ${(theme === 'light' || theme === 'mono' || (theme as string) === 'peper' || (theme as string) === 'paper') ? (isNegative ? 'bg-red-50' : 'bg-white shadow-xs') : (isSelected ? (isNegative ? 'bg-red-500/10' : 'bg-bg-input') : (isNegative ? 'bg-red-500/5' : 'bg-transparent'))} ${isSelected ? (isNegative ? 'border border-red-500/50' : ((theme as string) === 'peper' || (theme as string) === 'paper') ? 'border-2 border-[#D95430]' : 'border border-border-hover') : (isNegative ? 'border border-red-500/30 hover:border-red-500/50' : 'border border-border-main hover:border-border-hover')}`}
+              style={isCardPaperActive ? ({ '--mark-color': '#334155' } as React.CSSProperties) : undefined}
+              className={`block p-3 group cursor-pointer transition-colors relative ${
+                (isLightTheme || isCardPaperActive)
+                  ? (isNegative ? 'bg-red-50' : 'bg-white shadow-xs')
+                  : (isSelected ? (isNegative ? 'bg-red-500/10' : 'bg-bg-input') : (isNegative ? 'bg-red-500/5' : 'bg-transparent'))
+              } ${
+                isCardPaperActive
+                  ? (isSelected
+                      ? (isNegative ? 'border-2 border-red-500' : 'border border-[#52525b] ring-2 ring-inset ring-[#18181b]')
+                      : (isNegative ? 'border border-red-500/40 hover:border-red-500/70' : 'border border-[#a1a1aa] hover:border-[#52525b]'))
+                  : (isSelected
+                      ? (isNegative ? 'border border-red-500/50' : ((theme as string) === 'peper' || (theme as string) === 'paper') ? 'border-2 border-[#D95430]' : 'border border-border-hover')
+                      : (isNegative ? 'border border-red-500/30 hover:border-red-500/50' : 'border border-border-main hover:border-border-hover'))
+              }`}
               onClick={(e) => {
                 e.preventDefault();
                 currentOnSelect(item.id);
@@ -627,16 +660,28 @@ export const MasterColumn: React.FC<MasterColumnProps> = ({
                       className="mt-0.5 cursor-pointer accent-gray-600 shrink-0"
                     />
                   )}
-                  <div className={`text-[13px] font-bold font-mono pr-6 flex items-center flex-wrap min-w-0 break-all ${isSelected ? 'text-text-main' : 'text-text-dim'}`}>
+                  <div className={`text-[13px] font-bold font-mono pr-6 flex items-center flex-wrap min-w-0 break-all ${
+                    isCardPaperActive
+                      ? (isSelected ? 'text-[#09090b]' : 'text-[#27272a]')
+                      : (isSelected ? 'text-text-main' : 'text-text-dim')
+                  }`}>
                     {renderMarkSymbol(item.mark)}
                     {item.name.toUpperCase()}
                     {item.negativeContent !== undefined && <span className="ml-2 text-[8px] bg-accent-main text-white px-1 py-0.5">SET</span>}
                   </div>
                 </div>
-                <div className={`w-2 h-2 shrink-0 ${isSelected ? (isNegative ? 'bg-red-500 shadow-[0_0_5px_rgba(239,68,68,1)]' : 'bg-gray-400') : 'bg-transparent border border-gray-600'}`}></div>
+                <div className={`w-2 h-2 shrink-0 ${
+                  isCardPaperActive
+                    ? (isSelected ? (isNegative ? 'bg-red-500 shadow-[0_0_5px_rgba(239,68,68,1)]' : 'bg-[#18181b]') : 'bg-transparent border border-[#71717a]')
+                    : (isSelected ? (isNegative ? 'bg-red-500 shadow-[0_0_5px_rgba(239,68,68,1)]' : 'bg-gray-400') : 'bg-transparent border border-gray-600')
+                }`}></div>
               </div>
-              <div className={`mt-1 text-[11px] font-mono truncate ${isSelected ? 'text-text-main opacity-85' : 'text-text-dim'}`}>
-                {item.content || <span className="opacity-40">----- (No Content) -----</span>}
+              <div className={`mt-1 text-[11px] font-mono truncate ${
+                isCardPaperActive
+                  ? (isSelected ? 'text-[#18181b]' : 'text-[#3f3f46]')
+                  : (isSelected ? 'text-text-main opacity-85' : 'text-text-dim')
+              }`}>
+                {item.content || <span className={isCardPaperActive ? 'opacity-50 text-[#52525b]' : 'opacity-40'}>----- (No Content) -----</span>}
               </div>
               <div className={`absolute top-2 right-6 flex items-center gap-1`}>
                 {expandedActionId !== item.id && (

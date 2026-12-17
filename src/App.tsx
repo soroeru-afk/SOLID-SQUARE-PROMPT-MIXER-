@@ -235,6 +235,9 @@ export default function App() {
   const [paperMode, setPaperMode] = useState<boolean>(() => {
     return safeStorage.getItem('ui_paper_mode') === 'true';
   });
+  const [sidebarCardPaperMode, setSidebarCardPaperMode] = useState<boolean>(() => {
+    return safeStorage.getItem('ui_sidebar_card_paper_mode') === 'true';
+  });
   const [activeMasterTab, setActiveMasterTab] = useState<'master' | 'negative'>(() => {
     return (safeStorage.getItem('ui_active_master_tab') as any) || 'master';
   });
@@ -306,6 +309,10 @@ export default function App() {
   useEffect(() => {
     safeStorage.setItem('ui_paper_mode', String(paperMode));
   }, [paperMode]);
+
+  useEffect(() => {
+    safeStorage.setItem('ui_sidebar_card_paper_mode', String(sidebarCardPaperMode));
+  }, [sidebarCardPaperMode]);
 
   useEffect(() => {
     safeStorage.setItem('ui_active_master_tab', activeMasterTab);
@@ -3327,6 +3334,8 @@ export default function App() {
                     customSectionNames={data.customSectionNames}
                     onMoveBulkToOtherMode={handleMoveMasterOrNegativeToOtherMode}
                     theme={theme}
+                    cardPaperMode={sidebarCardPaperMode}
+                    onToggleCardPaperMode={() => setSidebarCardPaperMode(prev => !prev)}
                     masters={data.masters}
                     negatives={data.negatives}
                     selectedId={selectedMasterId}
@@ -3368,6 +3377,8 @@ export default function App() {
                     workspaceMode={workspaceMode}
                     onMoveBulkToOtherMode={handleMoveMemosToOtherMode}
                     theme={theme}
+                    cardPaperMode={sidebarCardPaperMode}
+                    onToggleCardPaperMode={() => setSidebarCardPaperMode(prev => !prev)}
                     masters={data.memos || []}
                     selectedId={selectedMemoId}
                     onSelect={handleSelectMemoId}

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'prompt-mixer-cache-v1.3.3';
+const CACHE_NAME = 'prompt-mixer-cache-v1.3.4';
 self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
