@@ -48,12 +48,32 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
   const [lastBulkSelectedId, setLastBulkSelectedId] = useState<string | null>(null);
   const [confirmDeleteBulk, setConfirmDeleteBulk] = useState(false);
   const [isDragOverFiles, setIsDragOverFiles] = useState(false);
+  const [isMarkMenuOpen, setIsMarkMenuOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const markMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setBulkSelectedIds(new Set());
     setLastBulkSelectedId(null);
+    setIsMarkMenuOpen(false);
   }, [workspaceMode]);
+
+  useEffect(() => {
+    if (bulkSelectedIds.size === 0) {
+      setIsMarkMenuOpen(false);
+    }
+  }, [bulkSelectedIds.size]);
+
+  useEffect(() => {
+    if (!isMarkMenuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (markMenuRef.current && !markMenuRef.current.contains(e.target as Node)) {
+        setIsMarkMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isMarkMenuOpen]);
 
   const currentList = masters;
   const currentSelectedId = selectedId;
@@ -380,86 +400,146 @@ export const MemoColumn: React.FC<MemoColumnProps> = ({
         </div>
       )}
 
-      {bulkSelectedIds.size > 0 && viewMode === 'list' && (
-        <div className="p-2 border-b border-border-main bg-bg-panel shrink-0 z-10 shadow-sm">
-          <div className="flex flex-wrap items-center gap-2 bg-bg-surface p-2 border border-border-hover shrink-0 min-h-[42px]">
-            <span className="text-[10px] font-mono flex-shrink-0 flex items-center justify-center w-6 h-6 border border-border-main font-bold text-text-main bg-bg-input">
-              {bulkSelectedIds.size}
-            </span>
-            
-            <div className="flex gap-1 p-0.5 bg-bg-base border border-border-main shrink-0">
-              {MARK_OPTIONS.map(({ id, icon: Icon, isSolid, label }) => (
-                <button 
-                  key={id}
+      <div className="p-2 border-b border-border-main bg-bg-panel shrink-0 z-10 shadow-sm">
+        <div className={`flex flex-wrap items-center gap-1 bg-bg-surface p-1.5 border ${bulkSelectedIds.size > 0 ? "border-border-hover" : "border-border-main"} shrink-0 min-h-[38px]`}>
+          <span className={`text-[10px] font-mono flex-shrink-0 flex items-center justify-center w-6 h-6 border border-border-main font-bold ${bulkSelectedIds.size > 0 ? "text-text-main bg-bg-input" : "text-text-dim bg-bg-input"}`}>
+            {bulkSelectedIds.size}
+          </span>
+          
+          <div className="relative shrink-0" ref={markMenuRef}>
+            <button
+              type="button"
+              disabled={bulkSelectedIds.size === 0}
+              onClick={() => setIsMarkMenuOpen(prev => !prev)}
+              className="h-6 px-1.5 flex items-center gap-0.5 bg-bg-base hover:bg-bg-input border border-border-main transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+              style={{ color: 'var(--toolbar-icon-color)' }}
+              title={lang === 'en' ? 'Apply / Remove Mark' : 'マーク設定'}
+            >
+              <Pin className="w-3 h-3" />
+              <ChevronDown className="w-2.5 h-2.5 opacity-70" />
+            </button>
+            {isMarkMenuOpen && (
+              <div className="absolute top-full left-0 mt-1 min-w-[120px] bg-bg-panel border border-border-hover shadow-xl z-50 py-1 font-mono text-[10px]">
+                {MARK_OPTIONS.map(({ id, icon: Icon, isSolid, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      if (bulkSelectedIds.size === 0) return;
+                      bulkSelectedIds.forEach(idVal => currentOnUpdate(idVal, { mark: id }));
+                      setIsMarkMenuOpen(false);
+                    }}
+                    className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-bg-surface text-left text-text-main transition-colors"
+                  >
+                    <span style={{ color: 'var(--mark-color)' }} className="inline-flex items-center">
+                      <Icon className={`w-3.5 h-3.5 ${isSolid ? 'fill-current' : ''}`} />
+                    </span>
+                    <span>{label}</span>
+                  </button>
+                ))}
+                <div className="my-1 border-t border-border-main" />
+                <button
+                  type="button"
                   onClick={() => {
-                    bulkSelectedIds.forEach(idVal => currentOnUpdate(idVal, { mark: id }));
-                    setBulkSelectedIds(new Set());
-                    setLastBulkSelectedId(null);
+                    if (bulkSelectedIds.size === 0) return;
+                    bulkSelectedIds.forEach(idVal => currentOnUpdate(idVal, { mark: undefined }));
+                    setIsMarkMenuOpen(false);
                   }}
-                  className="w-5 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-text-main transition-colors"
-                  style={{ color: 'var(--toolbar-icon-color)' }}
-                  title={`Apply ${label}`}
+                  className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-bg-surface text-left text-text-dim hover:text-red-400 transition-colors"
                 >
-                  <Icon className={`w-3.5 h-3.5 ${isSolid ? 'fill-current' : ''}`} />
-                </button>
-              ))}
-              <button 
-                onClick={() => {
-                  bulkSelectedIds.forEach(idVal => currentOnUpdate(idVal, { mark: undefined }));
-                  setBulkSelectedIds(new Set());
-                  setLastBulkSelectedId(null);
-                }}
-                className="w-5 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-red-400 transition-colors"
-                style={{ color: 'var(--toolbar-icon-color)' }}
-                title="Remove Mark"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {currentOnMoveBulk && (
-              <div className="flex gap-1 p-0.5 bg-bg-base border border-border-main shrink-0">
-                <button onClick={() => currentOnMoveBulk(Array.from(bulkSelectedIds), 'top')} className="w-5 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-text-main" style={{ color: 'var(--toolbar-icon-color)' }} title="Move to Top">
-                  <ChevronsUp className="w-3.5 h-3.5" />
-                </button>
-                <button onClick={() => currentOnMoveBulk(Array.from(bulkSelectedIds), 'up')} className="w-5 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-text-main" style={{ color: 'var(--toolbar-icon-color)' }} title="Move Up">
-                  <ChevronUp className="w-3.5 h-3.5" />
-                </button>
-                <button onClick={() => currentOnMoveBulk(Array.from(bulkSelectedIds), 'down')} className="w-5 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-text-main" style={{ color: 'var(--toolbar-icon-color)' }} title="Move Down">
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-                <button onClick={() => currentOnMoveBulk(Array.from(bulkSelectedIds), 'bottom')} className="w-5 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-text-main" style={{ color: 'var(--toolbar-icon-color)' }} title="Move to Bottom">
-                  <ChevronsDown className="w-3.5 h-3.5" />
+                  <X className="w-3.5 h-3.5" />
+                  <span>{lang === 'en' ? 'Remove' : 'マーク解除'}</span>
                 </button>
               </div>
             )}
-
-            {onMoveBulkToOtherMode && (
-              <button
-                type="button"
-                onClick={() => {
-                  onMoveBulkToOtherMode(Array.from(bulkSelectedIds));
-                  setBulkSelectedIds(new Set());
-                  setLastBulkSelectedId(null);
-                }}
-                className="flex items-center gap-1 px-2 py-1 bg-bg-input hover:bg-bg-panel border border-border-main text-[10px] font-mono text-text-main font-bold transition-colors whitespace-nowrap"
-                title={lang === 'en' ? `Move selected memos to ${otherModeLabel}` : `選択メモを「${otherModeLabel}」へ移動`}
-              >
-                <ArrowRightLeft className="w-3 h-3" />
-                <span>{`→ ${otherModeLabel}`}</span>
-              </button>
-            )}
-
-            <button onClick={() => setConfirmDeleteBulk(true)} className="flex items-center gap-1 px-2 py-1 bg-transparent hover:bg-red-500/10 border border-red-500/50 text-[10px] font-mono text-red-500 transition-colors whitespace-nowrap">
-              <Trash2 className="w-3 h-3" /> DELETE
-            </button>
-            
-            <button onClick={() => { setBulkSelectedIds(new Set()); setLastBulkSelectedId(null); }} className="px-2 py-1 bg-bg-input hover:bg-border-main border border-border-hover text-[10px] font-mono text-text-dim hover:text-text-main transition-colors whitespace-nowrap">
-              {t('clear_selection', lang)}
-            </button>
           </div>
+
+          {currentOnMoveBulk && (
+            <div className="h-6 flex items-center gap-0.5 px-0.5 bg-bg-base border border-border-main shrink-0">
+              <button 
+                type="button"
+                disabled={bulkSelectedIds.size === 0}
+                onClick={() => {
+                  if (bulkSelectedIds.size === 0) return;
+                  currentOnMoveBulk(Array.from(bulkSelectedIds), 'top');
+                }} 
+                className="w-4 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-text-main transition-colors disabled:opacity-50" 
+                style={{ color: 'var(--toolbar-icon-color)' }} 
+                title="Move to Top"
+              >
+                <ChevronsUp className="w-3 h-3" />
+              </button>
+              <button 
+                type="button"
+                disabled={bulkSelectedIds.size === 0}
+                onClick={() => {
+                  if (bulkSelectedIds.size === 0) return;
+                  currentOnMoveBulk(Array.from(bulkSelectedIds), 'up');
+                }} 
+                className="w-4 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-text-main transition-colors disabled:opacity-50" 
+                style={{ color: 'var(--toolbar-icon-color)' }} 
+                title="Move Up"
+              >
+                <ChevronUp className="w-3 h-3" />
+              </button>
+              <button 
+                type="button"
+                disabled={bulkSelectedIds.size === 0}
+                onClick={() => {
+                  if (bulkSelectedIds.size === 0) return;
+                  currentOnMoveBulk(Array.from(bulkSelectedIds), 'down');
+                }} 
+                className="w-4 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-text-main transition-colors disabled:opacity-50" 
+                style={{ color: 'var(--toolbar-icon-color)' }} 
+                title="Move Down"
+              >
+                <ChevronDown className="w-3 h-3" />
+              </button>
+              <button 
+                type="button"
+                disabled={bulkSelectedIds.size === 0}
+                onClick={() => {
+                  if (bulkSelectedIds.size === 0) return;
+                  currentOnMoveBulk(Array.from(bulkSelectedIds), 'bottom');
+                }} 
+                className="w-4 h-5 flex items-center justify-center hover:bg-bg-input hover:!text-text-main transition-colors disabled:opacity-50" 
+                style={{ color: 'var(--toolbar-icon-color)' }} 
+                title="Move to Bottom"
+              >
+                <ChevronsDown className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
+          <div className="flex-1" />
+
+          {onMoveBulkToOtherMode && (
+            <button
+              type="button"
+              disabled={bulkSelectedIds.size === 0}
+              onClick={() => {
+                if (bulkSelectedIds.size === 0) return;
+                onMoveBulkToOtherMode(Array.from(bulkSelectedIds));
+                setBulkSelectedIds(new Set());
+                setLastBulkSelectedId(null);
+              }}
+              className="h-6 flex items-center gap-1 px-1.5 bg-bg-input hover:bg-bg-panel border border-border-main text-[10px] font-mono text-text-main font-bold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+              title={lang === 'en' ? `Move selected memos to ${otherModeLabel}` : `選択メモを「${otherModeLabel}」へ移動`}
+            >
+              <ArrowRightLeft className="w-3 h-3 shrink-0" />
+              <span>{lang === 'en' ? (workspaceMode === 'character' ? 'OBJ' : 'CHR') : (workspaceMode === 'character' ? '物体' : '人物')}</span>
+            </button>
+          )}
+
+          <button onClick={() => setConfirmDeleteBulk(true)} disabled={bulkSelectedIds.size === 0} className="h-6 flex items-center gap-1 px-1.5 bg-transparent hover:bg-red-500/10 border border-red-500/50 text-[10px] font-mono text-red-500 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50">
+            <Trash2 className="w-3 h-3 shrink-0" /> DELETE
+          </button>
+          
+          <button onClick={() => { setBulkSelectedIds(new Set()); setLastBulkSelectedId(null); }} disabled={bulkSelectedIds.size === 0} className="h-6 px-1.5 bg-bg-input hover:bg-border-main border border-border-hover text-[10px] font-mono text-text-dim hover:text-text-main transition-colors whitespace-nowrap shrink-0 disabled:opacity-50" title={t('clear_selection', lang)}>
+            {lang === 'en' ? 'CLEAR' : '解除'}
+          </button>
         </div>
-      )}
+      </div>
 
       <div 
         onDragOver={handleFileDragOver}
